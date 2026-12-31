@@ -228,7 +228,7 @@ const VIEWS = {
     view.innerHTML = `<h1 style="margin-bottom:8px">Favoris</h1>${place('home', 'Domicile')}${place('work', 'Travail')}
       <h2>Lignes</h2>${favs.lines.map((l) => `<button class="row" data-act="line" data-id="${esc(l.id)}" data-stop="${esc(l.stop || '')}">${badge(l)}<span class="grow"><strong>${esc(lineName(l))}</strong><span class="${lineState(l.id)[0]}">${esc(worst(l.id)?.title || lineState(l.id)[1])}</span></span></button>`).join('') || '<p class="soft">Ouvrez une ligne et touchez l’étoile pour être alerté de ses perturbations.</p>'}
       <h2>Arrêts</h2>${favs.stops.map((s) => `<button class="row" data-act="stop" data-id="${esc(s.id)}"><span class="grow"><strong>${esc(s.name)}</strong></span></button>`).join('') || '<p class="soft">Ouvrez un arrêt et touchez l’étoile pour le retrouver ici.</p>'}
-      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>`;
+      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>${native ? `<p class="soft">Version ${esc(native.version())}</p><div class="btns"><button class="btn alt" data-act="checkupdate">Rechercher une mise à jour</button></div>` : ''}`;
     current.redraw = () => VIEWS.favs(_, live);
   },
 };
@@ -319,8 +319,18 @@ async function loadDisruptions(all = false) {
 }
 
 function notices() {
-  $('#notices').innerHTML = gps.error === 'denied' && !state.home ? '<div class="notice">Localisation refusée : carte centrée sur Châtelet</div>' : '';
+  const u = state.update; const v = esc(u?.version || '');
+  const update = u?.hidden ? '' : { available: `Version ${v} disponible <button data-act="update">Mettre à jour</button><button data-act="updatelater">Plus tard</button>`, downloading: `Téléchargement de la version ${v} : ${esc(u?.detail || '0')} %`, permission: 'Autorisez Voie Libre à installer ses mises à jour, puis revenez ici.', error: `${esc(u?.detail || '')} <button data-act="update">Réessayer</button><button data-act="updatelater">Fermer</button>` }[u?.state];
+  $('#notices').innerHTML = (gps.error === 'denied' && !state.home ? '<div class="notice">Localisation refusée : carte centrée sur Châtelet</div>' : '') + (update ? `<div class="notice">${update}</div>` : '');
 }
+/* Mises à jour : Updater.java cherche, télécharge et installe ; il nous dit où il en est. */
+window.vlUpdate = (u) => {
+  const asked = state.asked; if (u.state !== 'downloading') state.asked = false;
+  if (u.state === 'available' && !asked && store.get('later', '') === u.version && !state.update) u.hidden = true; // déjà refusée au démarrage
+  if (asked && u.state === 'current') toast('Vous avez la dernière version.');
+  if (asked && u.state === 'offline') toast('Impossible de vérifier les mises à jour pour le moment.');
+  if (u.state !== 'offline') { state.update = u; notices(); }
+};
 onVehicle((v) => go('line', { id: v.line.id, trip: v.id }));
 
 /* ---------- Actions ---------- */
@@ -332,6 +342,9 @@ const ACT = {
   search: (d) => go('search', { pick: d.pick || 'any' }), pick: (d) => pick(current.items[d.i]),
   stop: (d) => go('stop', { id: d.id }), line: (d) => go('line', { id: d.id, trip: d.trip || undefined, stop: d.stop || undefined }), 
   mode: (d) => { toggle(state.modes, d.k); if (current.redraw && current.name === 'traffic') current.redraw(); else show(current.name, current.params); },
+  checkupdate: () => { state.asked = true; state.update = null; native.checkUpdate(); },
+  update: () => native.installUpdate(),
+  updatelater: () => { store.set('later', state.update.version); state.update = null; notices(); },
   locate: () => { startGps(); if (gps.pos) { const p = usable(gps.pos); if (!p) { toast('Vous êtes hors de France : la carte reste sur Paris.'); return; } state.home = p; focus(p); if (current.name === 'around') show('around', {}); } else toast(gps.error === 'denied' ? 'Autorisez la localisation dans les réglages du téléphone.' : 'Recherche de votre position…'); },
   report: openReport, closedlg: () => $('#dialog').close(), sendreport: (d) => sendReport(d.k),
   vote: async (d) => { try { await vote(d.id, d.yes === '1'); toast('Merci, c’est noté.'); if (current.name === 'stop') show('stop', current.params); } catch (e) { toast(e.message); } if ($('#dialog').open) $('#dialog').close(); },
@@ -376,5 +389,5 @@ state.home = store.get('home', null); startGps();
 if (!state.home) await Promise.race([new Promise((r) => { gps.listeners.add(r); }), new Promise((r) => { setTimeout(r, 2500); })]);
 show('around', {}); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
 connect(lineById, setReports);
-setTimeout(loadDisruptions, 4000);
+setTimeout(loadDisruptions, 4000); setTimeout(() => native?.checkUpdate(), 6000);
 map.invalidateSize();

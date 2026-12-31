@@ -36,6 +36,7 @@ public final class MainActivity extends Activity {
     private static final int LOCATION = 1, NOTIFICATIONS = 2;
     private WebView web;
     private String insets = "";
+    private Updater updater;
     private GeolocationPermissions.Callback waiting;
     private String waitingOrigin;
 
@@ -48,6 +49,7 @@ public final class MainActivity extends Activity {
         s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setGeolocationEnabled(true);
         s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100);
         s.setUserAgentString("VoieLibre-Android/" + version()); // Transitous exige que l'application s'identifie
+        updater = new Updater(this, status -> runOnUiThread(() -> { if (web != null) web.evaluateJavascript("window.vlUpdate&&vlUpdate(" + status + ")", null); }));
         web.addJavascriptInterface(new Bridge(), "VLNative");
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new WebChromeClient() {
@@ -101,7 +103,8 @@ public final class MainActivity extends Activity {
         web.evaluateJavascript("!!(window.vlBack && vlBack())", handled -> { if (!"true".equals(handled)) moveTaskToBack(true); });
     }
 
-    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); updater.resume(); }
+    @Override protected void onDestroy() { updater.close(); web.destroy(); web = null; super.onDestroy(); }
 
     private String version() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (PackageManager.NameNotFoundException e) { return "1"; }
@@ -125,6 +128,7 @@ public final class MainActivity extends Activity {
             Uri u = r.getUrl();
             if (!HOST.equals(u.getHost())) return null;
             String path = u.getPath() == null ? "" : u.getPath();
+            if (path.startsWith("/gps/")) return new WebResourceResponse("application/octet-stream", null, new FeedStream(getAssets(), path.substring(5)));
             try {
                 if (!path.startsWith("/www/") || path.contains("..")) throw new IOException(path);
                 String type = mime(path); boolean text = !type.startsWith("image/png") && !type.startsWith("font");
@@ -149,6 +153,10 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void share(String text) {
             runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)));
         }
+        /** Recherche une mise à jour ; le résultat arrive dans window.vlUpdate. */
+        @JavascriptInterface public void checkUpdate() { updater.check(); }
+        @JavascriptInterface public void installUpdate() { updater.install(); }
+        @JavascriptInterface public String version() { return MainActivity.this.version(); }
         @JavascriptInterface public void askNotifications() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS));

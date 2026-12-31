@@ -1,4 +1,4 @@
-/* GPS réel des véhicules : flux GTFS-RT publics du relais officiel transport.data.gouv.fr.
+/* GPS réel des véhicules : flux GTFS-RT publics référencés par transport.data.gouv.fr.
    gps.json associe chaque réseau de Transitous à son flux (voir tools/gps.mjs). */
 export const MAX_AGE = 180e3; // au-delà, la position est trop vieille : on revient à l'estimation
 let feeds = {};
@@ -48,16 +48,23 @@ export function decodeFeed(buf, now = Date.now()) {
   return out;
 }
 
+const DIRECT = 'https://proxy.transport.data.gouv.fr/';
+/* Hors du relais officiel, beaucoup de serveurs refusent les pages web : l'application Android les lit pour nous (FeedStream.java). */
+export const address = (feed) => (feeds[feed].startsWith(DIRECT) ? feeds[feed] : `/gps/${encodeURIComponent(feed)}`);
+const HEAVY = 100e3; // octets : ces flux sont relus moins souvent, pour ménager le forfait
 const cache = new Map();
 async function load(feed) {
-  const hit = cache.get(feed); if (hit && Date.now() - hit.at < 14e3) return hit.promise;
-  const promise = fetch(feeds[feed], { signal: AbortSignal.timeout(12e3) }).then(async (r) => { if (!r.ok) throw new Error(`GPS ${r.status}`); return decodeFeed(new Uint8Array(await r.arrayBuffer())); });
-  cache.set(feed, { at: Date.now(), promise }); return promise;
+  const hit = cache.get(feed); if (hit && Date.now() - hit.at < (hit.heavy ? 44e3 : 14e3)) return hit.promise;
+  const entry = { at: Date.now() };
+  entry.promise = fetch(address(feed), { signal: AbortSignal.timeout(12e3) }).then(async (r) => { if (!r.ok) throw new Error(`GPS ${r.status}`); const b = new Uint8Array(await r.arrayBuffer()); entry.heavy = b.length > HEAVY; return decodeFeed(b); });
+  cache.set(feed, entry); return entry.promise;
 }
+/** Certains réseaux abrègent dans leur GPS l'identifiant des horaires : « 64019{3_48}-Sept » → « 64019 », « X:ServiceJourney:45:LOC » → « 45 ». */
+export const shortId = (trip) => /^(\w+)\{/.exec(trip)?.[1] ?? /:ServiceJourney:(\d+):LOC$/.exec(trip)?.[1];
 /** Positions GPS connues pour ces courses. Un flux en panne est ignoré : l'estimation prend le relais. */
 export async function fixes(tripIds) {
   const wanted = new Map(); for (const id of tripIds) { const s = split(id); if (s) (wanted.get(s[0]) || wanted.set(s[0], []).get(s[0])).push([id, s[1]]); }
   const out = new Map();
-  await Promise.all([...wanted].map(async ([feed, list]) => { const f = await load(feed).catch(() => null); if (f) for (const [id, trip] of list) if (f.has(trip)) out.set(id, f.get(trip)); }));
+  await Promise.all([...wanted].map(async ([feed, list]) => { const f = await load(feed).catch(() => null); if (f) for (const [id, trip] of list) { const x = f.get(trip) || f.get(shortId(trip)); if (x) out.set(id, x); } }));
   return out;
 }

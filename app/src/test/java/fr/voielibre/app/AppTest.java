@@ -66,6 +66,21 @@ public class AppTest {
         assertEquals("trajet + descente", 2, shadowOf(m).size());
     }
 
+    @Test public void updatesOnlyToNewerValidVersions() throws Exception {
+        String sha = "ab".repeat(32), json = "{\"versionCode\":3,\"versionName\":\"1.2\",\"sha256\":\"" + sha + "\"}";
+        assertEquals("1.2", Updater.Release.newer(json, 2).name);
+        assertNull(Updater.Release.newer(json, 3)); assertNull(Updater.Release.newer(json, 4));
+        assertThrows(org.json.JSONException.class, () -> Updater.Release.newer(json.replace(sha, "x"), 2));
+        assertThrows(org.json.JSONException.class, () -> Updater.Release.newer("<html>", 2));
+        assertEquals("00ff", Updater.hex(new byte[]{0, -1}));
+    }
+    @Test public void gpsFeedsLimitedToBundledList() throws Exception {
+        android.content.res.AssetManager a = RuntimeEnvironment.getApplication().getAssets();
+        assertTrue(FeedStream.address(a, "fr-ametis").startsWith("https://"));
+        assertThrows(java.io.IOException.class, () -> FeedStream.address(a, "https://exemple.fr/"));
+        assertThrows(java.io.IOException.class, () -> new FeedStream(a, "inconnu").read());
+    }
+
     static WebResourceRequest get(String url) {
         return new WebResourceRequest() {
             public Uri getUrl() { return Uri.parse(url); }

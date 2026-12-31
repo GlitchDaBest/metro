@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
-import { decodeFeed, setFeeds, split } from '../www/fleet.js';
+import { address, decodeFeed, setFeeds, shortId, split } from '../www/fleet.js';
 
 setLines(JSON.parse(readFileSync(new URL('../www/lines.json', import.meta.url))));
 const NET = 'fr-reseau-urbain-et-interurbain-dile-de-france-mobilites_';
@@ -73,3 +73,8 @@ test('course décrite sur la journée : seul le trajet en cours est gardé', () 
   assert.deepEqual([r.stops[0].name, r.stops.at(-1).name, r.destination, r.path.length], ['s50', 's60', 's60', 11]);
   const short = { stops: stops.slice(0, 30), path }; assert.equal(currentPart(short, now), short);
 });
+test('GPS : relais officiel lu directement, autres serveurs par l’application', () => {
+  setFeeds({ 'fr-a': 'https://proxy.transport.data.gouv.fr/resource/a', 'fr-b--1': 'https://www.data.gouv.fr/api/1/datasets/r/1' });
+  assert.equal(address('fr-a'), 'https://proxy.transport.data.gouv.fr/resource/a'); assert.equal(address('fr-b--1'), '/gps/fr-b--1');
+});
+test('GPS : identifiants abrégés', () => assert.deepEqual(['64019{3_48}-Sept', 'ATOUMOD041:ServiceJourney:45:LOC', '46', '3-45'].map(shortId), ['64019', '45', undefined, undefined]));
