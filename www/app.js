@@ -1,6 +1,7 @@
-import { $, ago, alertTitle, badge, buzz, dist, dot, esc, gps, icon, lineName, meters, mins, MODES, native, notify, startGps, store, tickWaits, time, toast, waitHtml } from './core.js';
-import { api, forgetAlerts, inFrance, lineById, loadLines, nearParis } from './data.js';
+import { $, ago, alertTitle, badge, buzz, day, dist, dot, esc, gps, icon, inFrance, lineName, meters, mins, MODES, native, notify, setPlace, startGps, store, tickWaits, time, toast, waitHtml } from './core.js';
+import { api, forgetAlerts, idfLines, lineById, loadLines, nearParis } from './data.js';
 import { loadFeeds } from './fleet.js';
+import { linesOf, loadNetworks, network, networks, plainText } from './networks.js';
 import { connect, publish, REPORT_TYPES, vote } from './reports.js';
 import { CHATELET, drawLines, drawReports, drawStops, fit, focus, map, onVehicle, track } from './map.js';
 import { guide, guideAct, resumeGuide, startGuide } from './guide.js';
@@ -41,7 +42,7 @@ function go(name, params = {}, { replace = false } = {}) {
 }
 addEventListener('popstate', (e) => { if ($('#dialog').open) $('#dialog').close(); show(e.state?.name || 'around', e.state?.params || {}); });
 const back = (fallback = 'around') => (history.state?.depth ? history.back() : go(fallback, {}, { replace: true }));
-const TAB = { around: 'around', stop: 'around', trip: 'trip', journey: 'trip', traffic: 'traffic', favs: 'favs' };
+const TAB = { around: 'around', stop: 'around', trip: 'trip', journey: 'trip', traffic: 'traffic', nets: 'nets', net: 'nets', favs: 'favs' };
 function show(name, params) {
   current = { name, params }; const t = ++token; clearInterval(timer);
   for (const b of document.querySelectorAll('#tabs button')) b.toggleAttribute('aria-current', b.dataset.tab === TAB[name]);
@@ -94,7 +95,7 @@ const VIEWS = {
     let count = 0; const showGps = () => { const el = $('#gpsinfo'); if (el && live()) { el.hidden = !count; el.textContent = `${count} véhicule${count > 1 ? 's' : ''} en GPS direct sur la carte`; } };
     setSheet(1); drawLines([]);
     const load = async (first) => {
-      const p = here(); let stops;
+      const p = here(); let stops; setPlace(p);
       if (first) { view.innerHTML = chips() + skeleton(5); focus(p); track({ filter: state.modes, status: (x) => { count = x.gps; showGps(); } }); }
       try { stops = await api('nearby', { lat: p.lat, lon: p.lon }); } catch (e) { if (live() && first) view.innerHTML = failure(e.message); return; }
       if (!live()) return;
@@ -114,7 +115,7 @@ const VIEWS = {
       let r; try { r = await api('departures', { stop: id }); } catch (e) { if (live() && first) view.innerHTML = heading('<h1>Arrêt</h1>') + failure(e.message); return; }
       if (!live()) return;
       const s = r.stop; current.stop = s; current.lines = s.lines;
-      if (first) { drawLines([]); drawStops([s], () => {}); focus(s, 16); track({ lines: s.lines }); }
+      if (first) { drawLines([]); drawStops([s], () => {}); setPlace(s); focus(s, 16); track({ lines: s.lines }); }
       view.innerHTML = `${heading(`<h1>${esc(s.name)}</h1><p class="soft">${[s.city, state.home && meters(dist(state.home, s))].filter(Boolean).map(esc).join(', ')}</p>`, starBtn('stop', favs.stops.some((x) => x.id === s.id)))}
         <div class="btns"><button class="btn" data-act="to">Y aller</button><button class="btn alt" data-act="from">Partir d’ici</button></div>
         ${depRows(r.departures, s.id) || '<p class="empty">Aucun passage prévu pour le moment. Le service est peut-être terminé.</p>'}
@@ -131,11 +132,11 @@ const VIEWS = {
     if (!live()) return;
     const l = { ...r.line, stop: r.stop }; current.line = l; current.lines = [l]; let around = null; let { run } = r;
     if (!run) { track(); drawLines([]); }
-    else { drawLines([{ color: l.color, path: run.path }]); fit(run.path); track({ line: l, run, status: (x) => { around = x; setTimeout(() => draw()); } }); }
+    else { setPlace(run.stops[0]); drawLines([{ color: l.color, path: run.path }]); fit(run.path); track({ line: l, run, status: (x) => { around = x; setTimeout(() => draw()); } }); }
     const draw = () => {
       if (!live() || document.activeElement?.id === 'dir') return;
       const now = Date.now(); const next = run ? run.stops.findIndex((x) => (x.dep ?? x.at) >= now) : -1;
-      const where = !run ? 'Aucun passage trouvé pour cette ligne en ce moment.' : run.cancelled ? 'Ce passage est supprimé.' : next < 0 ? 'Ce véhicule est arrivé à son terminus.' : next === 0 ? `Départ de ${esc(run.stops[0].name)} à ${time(run.stops[0].dep)}` : `Prochain arrêt : ${esc(run.stops[next].name)} à ${time(run.stops[next].at)}`;
+      const where = !run ? 'Aucun passage prévu prochainement. Cette ligne est peut-être saisonnière, scolaire ou sur réservation.' : run.cancelled ? 'Ce passage est supprimé.' : next < 0 ? 'Ce véhicule est arrivé à son terminus.' : next === 0 ? `Départ de ${esc(run.stops[0].name)}${day(run.stops[0].dep) ? ` ${day(run.stops[0].dep)}` : ''} à ${time(run.stops[0].dep)}` : `Prochain arrêt : ${esc(run.stops[next].name)} à ${time(run.stops[next].at)}`;
       const late = run && next >= 0 ? Math.round((run.stops[next].at - (run.stops[next].aimed ?? run.stops[next].at)) / 60e3) : 0;
       view.innerHTML = `${heading(`<div class="badges" style="margin-bottom:6px">${badge(l)}</div><h1>${run ? `Vers ${esc(run.destination)}` : esc(lineName(l))}</h1>`, starBtn('line', favs.lines.some((x) => x.id === l.id)))}
         <p><b>${where}</b>${late > 1 ? ` <span class="late">retard ${late} min</span>` : ''}</p>
@@ -161,7 +162,7 @@ const VIEWS = {
       items.length = 0;
       box.innerHTML = (pick === 'from' || pick === 'to' ? row({ type: 'here', name: 'Ma position' }, 'GPS') : '')
         + [favs.home && row(favs.home, 'Domicile'), favs.work && row(favs.work, 'Travail')].filter(Boolean).join('')
-        + store.get('recent', []).map((x) => row(x, x.type === 'stop' ? 'Arrêt récent' : 'Lieu récent')).join('') || '<p class="empty">Tapez un nom d’arrêt, une adresse ou un numéro de ligne.</p>';
+        + store.get('recent', []).map((x) => row(x, x.type === 'stop' ? 'Arrêt récent' : 'Lieu récent')).join('') || '<p class="empty">Tapez un arrêt, une adresse, une ligne ou un réseau. Exemples : « Rennes C3 », « BreizhGo ».</p>';
     };
     input.addEventListener('input', () => {
       clearTimeout(wait); const q = input.value.trim(); const mine = ++n;
@@ -170,7 +171,7 @@ const VIEWS = {
         try {
           const r = await api('search', { q, ...(state.home && { lat: state.home.lat, lon: state.home.lon }) }); if (!live() || mine !== n) return;
           items.length = 0;
-          box.innerHTML = (pick === 'any' ? r.lines.map((l) => row({ type: 'line', id: l.id, name: lineName(l) }, l.name, badge(l))).join('') : '')
+          box.innerHTML = (pick === 'any' ? r.nets.map((x) => row({ type: 'net', id: x.id, name: x.name }, netInfo(x), dot('net', true))).join('') + r.lines.map((l) => row({ type: 'line', id: l.id, name: lineName(l), stop: l.stops?.[0] }, [l.net?.name, l.name].filter(Boolean).join(', '), badge(l))).join('') : '')
             + r.places.map((p) => row(p, `${p.type === 'stop' ? 'Arrêt' : 'Adresse ou lieu'}, ${meters(dist(here(), p))}`)).join('') || `<p class="empty">Rien trouvé pour « ${esc(q)} ». Vérifiez l’orthographe ou ajoutez la ville.</p>`;
         } catch (e) { if (live() && mine === n) box.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
       }, 280);
@@ -186,7 +187,7 @@ const VIEWS = {
       ${t.when !== 'now' ? `<label class="lab">Date et heure<input class="field" type="datetime-local" id="when" value="${esc(t.at)}"></label>` : ''}
       <details><summary class="soft">Options${t.avoid.length || t.wheelchair || t.lessWalking ? ` (${t.avoid.length + t.wheelchair + t.lessWalking})` : ''}</summary>
       <div class="chips"><button class="chip" aria-pressed="${t.lessWalking}" data-act="opt" data-k="lessWalking">Moins de marche</button><button class="chip" aria-pressed="${t.wheelchair}" data-act="opt" data-k="wheelchair">Accès fauteuil</button></div>
-      <p class="soft" style="margin:10px 0 4px;padding:0">Éviter</p><div class="chips" style="margin-bottom:10px">${[['metro', 'Métro'], ['train', 'RER et train'], ['tram', 'Tram'], ['bus', 'Bus'], ['car', 'Car']].map(([k, v]) => `<button class="chip" aria-pressed="${t.avoid.includes(k)}" data-act="avoid" data-k="${k}">${v}</button>`).join('')}</div></details><div id="results"></div>`;
+      <p class="soft" style="margin:10px 0 4px;padding:0">Éviter</p><div class="chips" style="margin-bottom:10px">${[['metro', 'Métro'], ['train', 'RER et train'], ['tram', 'Tram'], ['bus', 'Bus'], ['car', 'Car'], ['boat', 'Bateau']].map(([k, v]) => `<button class="chip" aria-pressed="${t.avoid.includes(k)}" data-act="avoid" data-k="${k}">${v}</button>`).join('')}</div></details><div id="results"></div>`;
     $('#when')?.addEventListener('change', (e) => { t.at = e.target.value; compute(live); });
     if (t.to) compute(live);
     else {
@@ -198,7 +199,7 @@ const VIEWS = {
 
   journey({ i }, live) {
     const j = state.journeys?.[i]; if (!j) { go('trip', {}, { replace: true }); return; }
-    setSheet(1); view.innerHTML = `${heading(`<h1>${time(j.departure)} – ${time(j.arrival)}</h1><p class="soft">${mins(j.duration)}, ${mins(j.walking)} à pied</p>`)}
+    setSheet(1); view.innerHTML = `${heading(`<h1>${time(j.departure)} – ${time(j.arrival)}</h1><p class="soft">${day(j.departure) ? `${day(j.departure)}, ` : ''}${mins(j.duration)}, ${mins(j.walking)} à pied</p>`)}
       <div class="btns">${guide.active ? '' : '<button class="btn" data-act="start">Démarrer</button>'}<button class="btn alt" data-act="share">Partager l’arrivée</button></div>
       ${j.alerts.map((a) => `<p class="${a.severity}" style="margin-bottom:8px">${esc(alertTitle(a))}${a.kind === 'rider' ? ' (voyageurs)' : ''}</p>`).join('')}
       <div style="margin-top:18px">${stepsHtml(j)}</div>`;
@@ -222,6 +223,35 @@ const VIEWS = {
     current.redraw = draw; draw(); loadDisruptions(true);
   },
 
+  nets(_, live) {
+    setSheet(2); drawStops([], () => {}); view.innerHTML = `<h1 style="margin-bottom:10px">Réseaux</h1><input class="field" type="search" id="nq" placeholder="Réseau, ville ou région" aria-label="Chercher un réseau" autocomplete="off"><div id="results"></div>`;
+    const box = $('#results'); const input = $('#nq'); input.value = state.netQuery || '';
+    const draw = () => {
+      if (!live()) return; const all = networks(here()); const words = plainText(input.value).split(/[^a-z0-9]+/).filter(Boolean); state.netQuery = input.value;
+      const row = (n) => `<button class="row" data-act="net" data-id="${esc(n.id)}"><span class="grow"><strong>${esc(n.name)}</strong><span class="soft">${esc(netInfo(n))}</span></span></button>`;
+      const idf = { id: 'idf', name: 'Île-de-France Mobilités', region: 'Île-de-France', city: 'Paris', key: 'ile de france mobilites paris idf ratp transilien rer metro' };
+      const hits = [idf, ...all].filter((n) => words.every((w) => n.key.includes(w)));
+      if (!all.length) { box.innerHTML = '<p class="empty">Chargement de l’annuaire…</p>'; return; }
+      if (words.length) { box.innerHTML = hits.slice(0, 80).map(row).join('') || '<p class="empty">Aucun réseau à ce nom. Essayez une ville ou une région.</p>'; return; }
+      const regions = Map.groupBy ? Map.groupBy(hits, (n) => n.region || 'Autres') : hits.reduce((m, n) => m.set(n.region || 'Autres', [...(m.get(n.region || 'Autres') || []), n]), new Map());
+      box.innerHTML = `<h2>Près de vous</h2>${(nearParis(here()) ? [idf] : []).concat(all.filter((n) => n.region !== 'National').slice(0, 5)).map(row).join('')}<h2>Par région</h2>${[...regions].sort((a, b) => (b[0] === 'National') - (a[0] === 'National') || a[0].localeCompare(b[0], 'fr')).map(([r, l]) => `<details class="region"><summary>${esc(r)} (${l.length})</summary>${l.sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(row).join('')}</details>`).join('')}`;
+    };
+    input.addEventListener('input', draw); draw(); if (!networks(here()).length) directory.then(draw);
+  },
+
+  async net({ id }, live) {
+    setSheet(1); drawStops([], () => {}); drawLines([]); await directory; if (!live()) return;
+    const n = id === 'idf' ? { name: 'Île-de-France Mobilités', region: 'Île-de-France', ...CHATELET } : network(id); const lines = id === 'idf' ? idfLines() : linesOf(id);
+    if (!n) { view.innerHTML = heading('<h1>Réseau</h1>') + failure('Ce réseau n’est plus dans l’annuaire.'); return; }
+    setPlace(n); if (n.region !== 'National') focus(n, 13); track();
+    view.innerHTML = `${heading(`<h1>${esc(n.name)}</h1><p class="soft">${esc(netInfo({ ...n, count: lines.length }))}</p>`)}${lines.length > 12 ? '<input class="field" type="search" id="lq" placeholder="Numéro ou destination" aria-label="Chercher une ligne" autocomplete="off">' : ''}<div id="results"></div>`;
+    const draw = () => {
+      const w = plainText($('#lq')?.value || '').split(/\s+/).filter(Boolean); const l = lines.filter((x) => w.every((k) => plainText(`${lineName(x)} ${x.name}`).includes(k)));
+      $('#results').innerHTML = l.slice(0, 100).map((x) => `<button class="row" data-act="line" data-id="${esc(x.id)}" data-stop="${esc(x.stops?.[0] || '')}">${badge(x)}<span class="grow"><strong class="clip">${esc(x.name || lineName(x))}</strong></span></button>`).join('') + (l.length > 100 ? `<p class="soft">${l.length - 100} autres lignes : précisez la recherche.</p>` : '') || '<p class="empty">Aucune ligne trouvée.</p>';
+    };
+    $('#lq')?.addEventListener('input', draw); draw();
+  },
+
   favs(_, live) {
     setSheet(2); void live;
     const place = (k, n) => `<div class="row"><button class="grow" data-act="${favs[k] ? 'quick' : 'search'}" data-k="${k}" data-pick="${k}"><strong>${n}</strong><span class="soft clip">${favs[k] ? esc(favs[k].name) : 'Ajouter une adresse'}</span></button>${favs[k] ? `<button class="btn alt" data-act="search" data-pick="${k}">Modifier</button>` : ''}</div>`;
@@ -232,6 +262,7 @@ const VIEWS = {
     current.redraw = () => VIEWS.favs(_, live);
   },
 };
+const netInfo = (n) => [n.city !== n.region && n.city, n.region, n.count && `${n.count} ligne${n.count > 1 ? 's' : ''}`].filter(Boolean).join(', ');
 const chips = () => `<div class="chips">${Object.entries(MODES).map(([k, v]) => `<button class="chip" aria-pressed="${state.modes.has(k)}" data-act="mode" data-k="${k}">${v}</button>`).join('')}</div>`;
 
 /* ---------- Trajets ---------- */
@@ -264,7 +295,8 @@ function drawJourney(j) {
 }
 function pick(it) {
   const p = current.pick;
-  if (it.type === 'line') { go('line', { id: it.id }, { replace: true }); return; }
+  if (it.type === 'net') { go('net', { id: it.id }, { replace: true }); return; }
+  if (it.type === 'line') { go('line', { id: it.id, stop: it.stop }, { replace: true }); return; }
   const place = it.type === 'here' ? null : { type: it.type, id: it.id, name: it.name, lat: it.lat, lon: it.lon };
   if (place) store.set('recent', [place, ...store.get('recent', []).filter((x) => x.name !== place.name)].slice(0, 6));
   if (p === 'home' || p === 'work') { favs[p] = place; saveFavs(); back('favs'); return; }
@@ -345,6 +377,7 @@ const ACT = {
   checkupdate: () => { state.asked = true; state.update = null; native.checkUpdate(); },
   update: () => native.installUpdate(),
   updatelater: () => { store.set('later', state.update.version); state.update = null; notices(); },
+  net: (d) => go('net', { id: d.id }),
   locate: () => { startGps(); if (gps.pos) { const p = usable(gps.pos); if (!p) { toast('Vous êtes hors de France : la carte reste sur Paris.'); return; } state.home = p; focus(p); if (current.name === 'around') show('around', {}); } else toast(gps.error === 'denied' ? 'Autorisez la localisation dans les réglages du téléphone.' : 'Recherche de votre position…'); },
   report: openReport, closedlg: () => $('#dialog').close(), sendreport: (d) => sendReport(d.k),
   vote: async (d) => { try { await vote(d.id, d.yes === '1'); toast('Merci, c’est noté.'); if (current.name === 'stop') show('stop', current.params); } catch (e) { toast(e.message); } if ($('#dialog').open) $('#dialog').close(); },
@@ -375,7 +408,7 @@ gps.listeners.add((p) => {
   // On ne recharge « Autour » qu'après un vrai déplacement
   if (ok && (first || dist(state.home, ok) > 150)) {
     if (dist(here(), ok) > 100e3) { forgetAlerts(); state.disruptions = []; loadDisruptions.swept = false; }
-    state.home = ok; store.set('home', ok); if (current?.name === 'around' && !guide.active) show('around', {}); }
+    state.home = ok; setPlace(ok); store.set('home', ok); if (current?.name === 'around' && !guide.active) show('around', {}); }
   notices();
 });
 setInterval(tickWaits, 5000);
@@ -385,7 +418,8 @@ setInterval(() => { if (!document.hidden) loadDisruptions(current?.name === 'tra
 history.replaceState({ name: 'around', params: {}, depth: 0 }, '');
 await Promise.all([loadLines().catch(() => toast('Référentiel des lignes illisible : couleurs approximatives.')), loadFeeds().catch(() => {})]);
 // On rouvre là où on était, sinon on laisse au GPS le temps de répondre avant de se rabattre sur Paris
-state.home = store.get('home', null); startGps();
+state.home = store.get('home', null); if (state.home) setPlace(state.home); startGps();
+const directory = loadNetworks().catch(() => toast('Annuaire des réseaux illisible.')); void directory;
 if (!state.home) await Promise.race([new Promise((r) => { gps.listeners.add(r); }), new Promise((r) => { setTimeout(r, 2500); })]);
 show('around', {}); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
 connect(lineById, setReports);

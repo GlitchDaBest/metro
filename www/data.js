@@ -1,22 +1,24 @@
 /* Données : API publique Transitous (MOTIS), sans clé ni serveur. https://transitous.org/sources */
-import { dist, store } from './core.js';
+import { dist, inFrance, store } from './core.js';
+import { find, network, networkLine, plainText } from './networks.js';
 import { fold, publish, REPORT_TYPES, reports } from './reports.js';
 
 const API = 'https://api.transitous.org/api/';
 const NET = 'fr-reseau-urbain-et-interurbain-dile-de-france-mobilites_';
 const PARIS = { lat: 48.8587, lon: 2.3474 };
-export const inFrance = (p) => p.lat > 41.2 && p.lat < 51.2 && p.lon > -5.3 && p.lon < 9.7;
 export const nearParis = (p) => dist(p, PARIS) < 100e3;
 const RANK = { blocking: 3, delay: 2, info: 0 };
-const MODE = { SUBWAY: 'metro', TRAM: 'tram', BUS: 'bus', COACH: 'car', FUNICULAR: 'cable', AERIAL_LIFT: 'cable' };
-const QUERY = { metro: ['SUBWAY'], tram: ['TRAM'], bus: ['BUS'], car: ['COACH'], train: ['REGIONAL_RAIL', 'SUBURBAN', 'REGIONAL_FAST_RAIL', 'LONG_DISTANCE', 'HIGHSPEED_RAIL', 'NIGHT_RAIL'], cable: ['FUNICULAR', 'AERIAL_LIFT'] };
+const MODE = { SUBWAY: 'metro', TRAM: 'tram', BUS: 'bus', COACH: 'car', FUNICULAR: 'cable', AERIAL_LIFT: 'cable', FERRY: 'boat' };
+const QUERY = { metro: ['SUBWAY'], tram: ['TRAM'], bus: ['BUS'], car: ['COACH'], train: ['REGIONAL_RAIL', 'SUBURBAN', 'REGIONAL_FAST_RAIL', 'LONG_DISTANCE', 'HIGHSPEED_RAIL', 'NIGHT_RAIL'], boat: ['FERRY'], cable: ['FUNICULAR', 'AERIAL_LIFT'] };
 const RAIL = ['SUBWAY', 'TRAM', 'REGIONAL_RAIL', 'SUBURBAN', 'REGIONAL_FAST_RAIL'].join();
 
 let table = {};
 export async function loadLines() { table = await (await fetch('lines.json')).json(); }
 export const setLines = (t) => { table = t; };
 const fromTable = (id) => { const l = Object.hasOwn(table, id) && table[id]; return l ? { id, code: l[0], mode: l[1], color: `#${l[2]}`, text: `#${l[3]}`, name: l[4] } : null; };
-export const lineById = fromTable;
+export const lineById = (id) => fromTable(id) || networkLine(id);
+
+export const idfLines = () => { const o = ['metro', 'rer', 'train', 'tram', 'cable', 'bus', 'car']; return Object.keys(table).map(fromTable).sort((a, b) => o.indexOf(a.mode) - o.indexOf(b.mode) || a.code.localeCompare(b.code, 'fr', { numeric: true })); };
 
 const cache = new Map();
 async function call(path, params, ttl = 20e3) {
@@ -39,10 +41,12 @@ async function call(path, params, ttl = 20e3) {
 
 const ms = (s) => { const t = Date.parse(s || ''); return Number.isNaN(t) ? null : t; };
 const hex = (c, d) => `#${/^[0-9a-f]{6}$/i.test(c || '') ? c : d}`;
+/** « TER 855363 », « TGV INOUI 8816 » : la SNCF donne un numéro de train, pas de ligne. */
+const trainKind = (s) => { const m = /^(TER|TGV|OUIGO|INTERCIT[EÉ]S|EST|ICE|FR|FlixBus|NOMAD|TRAIN)\b.*\d{2,}/i.exec(s); return m ? { EST: 'Eurostar', FR: 'Trenitalia', FLIXBUS: 'Flix', 'INTERCITÉS': 'IC', INTERCITES: 'IC' }[m[1].toUpperCase()] || m[1] : s; };
 export function lineOf(x) {
   const id = String(x.routeId || '').split('IDFM:').pop();
   return fromTable(id) || {
-    id: x.routeId || `${x.mode}:${x.displayName}`, code: (x.displayName || x.routeShortName || '?').replace(/^TGV INOUI.*/, 'TGV'), name: x.routeLongName || x.agencyName || '',
+    id: x.routeId || `${x.mode}:${x.displayName}`, code: trainKind(x.displayName || x.routeShortName || '?'), name: x.routeLongName || x.agencyName || '',
     mode: MODE[x.mode] || 'train', color: hex(x.routeColor, '4b5563'), text: hex(x.routeTextColor, 'ffffff'),
   };
 }
@@ -125,9 +129,10 @@ async function nearby({ lat, lon }) {
   }
   return stops.map((s) => ({ ...s, distance: Math.round(dist({ lat: +lat, lon: +lon }, s)) })).sort((a, b) => a.distance - b.distance);
 }
-async function departures({ stop }) {
-  const r = await call('v5/stoptimes', { stopId: stop, n: 120, language: 'fr' }); const place = r.place || {};
-  const id = place.parentId || place.stopId || stop; const groups = ingest(r); const all = groups.flatMap((s) => s.departures).sort((a, b) => a.at - b.at);
+async function departures({ stop, time }) {
+  const spot = stop[0] === '@'; // gare connue par sa position
+  const r = await call('v5/stoptimes', { ...(spot ? { center: stop.slice(1), radius: 300, mode: QUERY.train.join() } : { stopId: stop }), n: 120, time, language: 'fr' }, time ? 600e3 : undefined); const place = r.place || {};
+  const groups = ingest(r); const id = place.parentId || place.stopId || groups[0]?.id || stop; const all = groups.flatMap((s) => s.departures).sort((a, b) => a.at - b.at);
   return { stop: { id, name: place.name || groups[0]?.name || 'Arrêt', lat: place.lat, lon: place.lon, city: '', lines: [...new Map(all.map((d) => [d.line.id, d.line])).values()] }, departures: all };
 }
 
@@ -138,7 +143,7 @@ export function alongPath(path, stops) {
   let from = 0;
   return stops.map((s) => {
     let best = from; let d = Infinity;
-    for (let k = from; k < path.length; k++) { const x = Math.hypot(path[k][0] - s.lat, (path[k][1] - s.lon) * 0.66); if (x < d) { d = x; best = k; } else if (d < 0.0008 && x > d + 0.01) break; }
+    for (let k = from; k < path.length; k++) { const x = Math.hypot(path[k][0] - s.lat, (path[k][1] - s.lon) * 0.66); if (x < d) { d = x; best = k; } else if (d < 0.003 && x > d + 0.01) break; }
     from = best; return best;
   });
 }
@@ -148,18 +153,38 @@ export function currentPart(r, now = Date.now()) {
   const pause = r.stops.flatMap((s, i) => (i && i < r.stops.length - 1 && s.dep - s.arr >= 180e3 ? [i] : []));
   const a = pause.filter((i) => r.stops[i].arr <= now).at(-1) ?? 0; const b = pause.find((i) => i > a) ?? r.stops.length - 1;
   const at = alongPath(r.path, r.stops);
-  return { ...r, stops: r.stops.slice(a, b + 1), path: r.path.slice(at[a], at[b] + 1), destination: r.stops[b].name };
+  const path = r.path.slice(at[a], at[b] + 1); const part = r.stops.slice(a, b + 1);
+  return { ...r, stops: part, path: path.length > 2 ? path : part.map((s) => [s.lat, s.lon]), destination: r.stops[b].name };
 }
 async function run(tripId) {
   const t = await call('v5/trip', { tripId, language: 'fr' }); const l = t.legs?.[0]; if (!l) throw new Error('Cette course n’est plus disponible.');
   const line = lineOf(l); const places = [l.from, ...(l.intermediateStops || []), l.to];
   note(l.alerts, line, null); places.forEach((p) => note(p.alerts, line, p.parentId || p.stopId));
-  return currentPart({ id: tripId, line, destination: l.to.name, realtime: !!l.realTime, cancelled: !!l.cancelled, stops: places.map(placeOf), path: decode(l.legGeometry.points, l.legGeometry.precision) });
+  const path = decode(l.legGeometry.points, l.legGeometry.precision); const stops = places.map(placeOf); // tracé absent : ligne droite d'arrêt en arrêt
+  return currentPart({ id: tripId, line, destination: l.to.name, realtime: !!l.realTime, cancelled: !!l.cancelled, stops, path: path.length > 2 ? path : stops.map((s) => [s.lat, s.lon]) });
+}
+/* Une même course publiée par deux sources n'est gardée qu'une fois, parfois sous l'autre identifiant : on la reconnaît à son numéro et à son trajet. */
+const kindOf = (m) => ({ rer: 'rail', train: 'rail', bus: 'road', car: 'road' })[m] || m;
+const placeWords = (s) => plainText(s).split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !/^(gare|ville|sncf|saint|sainte|routiere|centre|cars?|ligne|vers|college|lycee)$/.test(w));
+export function sameLine(l, d) {
+  if (d.line.id === l.id) return true; if (kindOf(l.mode) !== kindOf(d.line.mode)) return false;
+  const rail = kindOf(l.mode) === 'rail'; if (!rail && plainText(l.code) !== plainText(d.line.code)) return false;
+  const known = new Set(placeWords(l.name)); return placeWords(`${d.destination} ${rail ? '' : d.line.name}`).some((w) => known.has(w));
 }
 async function line({ id, stop, trip }) {
-  let variants = []; const collect = (list) => { for (const d of list) if (d.line.id === id && !d.cancelled && !variants.some((v) => v.destination === d.destination)) variants.push({ trip: d.trip, destination: d.destination }); };
-  if (stop) collect((await departures({ stop })).departures);
-  if (!variants.length && !trip) {
+  let variants = []; const collect = (list) => { const wanted = networkLine(id); const exact = list.some((d) => d.line.id === id); for (const d of list) if ((exact || !wanted ? d.line.id === id : sameLine(wanted, d)) && !d.cancelled && !variants.some((v) => v.destination === d.destination)) variants.push({ trip: d.trip, destination: d.destination }); };
+  const at = networkLine(id)?.stops || [];
+  for (const s of new Set([stop, ...at].filter(Boolean))) {
+    if (variants.length || (trip && s !== stop)) break;
+    const r = await departures({ stop: s }).catch((e) => { if (at.length > 1 || trip) return null; throw e; });
+    if (r) { collect(r.departures); if (variants.length) stop = r.stop.id; }
+  }
+  if (!variants.length && !trip && at.length) {
+    // Ligne scolaire ou de semaine, ou arrêt trop fréquenté : on regarde le prochain mardi matin
+    const d = new Date(Date.now() + 864e5); while (d.getUTCDay() !== 2) d.setUTCDate(d.getUTCDate() + 1); d.setUTCHours(5, 30, 0, 0);
+    for (const s of at) { if (variants.length) break; const r = await departures({ stop: s, time: d.toISOString() }).catch(() => null); if (r) { collect(r.departures); stop = r.stop.id; } }
+  }
+  if (!variants.length && !trip && fromTable(id)) {
     // Aucun arrêt connu : l'open data donne ceux de la ligne
     const r = await fetch(`https://data.iledefrance-mobilites.fr/api/explore/v2.1/catalog/datasets/arrets-lignes/records?limit=40&select=stop_id&where=${encodeURIComponent(`id="IDFM:${id.replace(/\W/g, '')}"`)}`, { signal: AbortSignal.timeout(15e3) }).then((x) => x.json()).catch(() => null);
     const ids = (r?.results || []).map((x) => x.stop_id);
@@ -169,11 +194,12 @@ async function line({ id, stop, trip }) {
     }
   }
   const chosen = trip || variants[0]?.trip;
-  const known = fromTable(id) || store.get('favs', {}).lines?.find((l) => l.id === id);
+  const known = lineById(id) || store.get('favs', {}).lines?.find((l) => l.id === id);
   if (!chosen && !known) throw new Error('Aucun passage trouvé pour cette ligne en ce moment.');
   if (!chosen) return { line: known, run: null, variants: [], stop };
   const r = await run(chosen);
   if (!variants.some((v) => v.destination === r.destination)) variants.unshift({ trip: chosen, destination: r.destination });
+  const named = networkLine(id); if (named && r.line.id !== id) r.line = { ...named, net: undefined };
   return { line: r.line, run: r, variants, stop: stop || r.stops[Math.floor(r.stops.length / 2)].id };
 }
 
@@ -207,10 +233,10 @@ export function searchLines(q) {
 }
 async function search({ q, lat, lon }) {
   const c = lat ? { lat, lon } : PARIS;
-  const r = q.length < 2 ? [] : await call('v1/geocode', { text: q, language: 'fr', place: `${Number(c.lat).toFixed(2)},${Number(c.lon).toFixed(2)}`, placeBias: 5 }, 3600e3).catch((e) => { if (searchLines(q).length) return []; throw e; });
-  const seen = new Set();
+  const r = q.length < 2 ? [] : await call('v1/geocode', { text: q, language: 'fr', place: `${Number(c.lat).toFixed(2)},${Number(c.lon).toFixed(2)}`, placeBias: 5 }, 3600e3).catch((e) => { if (find(q, c).nets.length || find(q, c).lines.length || searchLines(q).length) return []; throw e; });
+  const seen = new Set(); const local = find(q, c); const idf = nearParis(c) || /\b(paris|idf|ratp|transilien)\b/i.test(q) ? searchLines(q.replace(/\b(paris|idf|ratp)\b/gi, '').trim()) : [];
   return {
-    lines: nearParis(c) ? searchLines(q) : [],
+    nets: local.nets, lines: [...idf, ...local.lines].slice(0, 10),
     places: r.filter(inFrance).map((p) => {
       const city = p.areas?.find((a) => a.default)?.name || ''; const street = p.type === 'ADDRESS' && p.houseNumber ? `${p.houseNumber} ${p.street || p.name}` : p.name;
       return { type: p.type === 'STOP' ? 'stop' : 'place', id: p.type === 'STOP' ? p.id : null, name: city && !street.includes(city) ? `${street}, ${city}` : street, lat: p.lat, lon: p.lon };
@@ -274,4 +300,4 @@ const ROUTES = {
   disruptions: async ({ all, at }) => { if (all) await sweep(at); else for (const s of store.get('favs', {}).lines?.map((l) => l.stop).filter(Boolean).slice(0, 4) || []) await departures({ stop: s }).catch(() => {}); return currentAlerts(); },
 };
 export const api = (name, params = {}) => ROUTES[name](params);
-export { fold, publish };
+export { fold, network, publish };

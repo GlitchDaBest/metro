@@ -22,7 +22,6 @@ import android.util.Log;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-import java.util.TimeZone;
 
 /** Suit le trajet en arrière-plan et prévient avant l'arrêt de descente, même écran éteint. */
 public final class RideService extends Service implements LocationListener {
@@ -79,7 +78,7 @@ public final class RideService extends Service implements LocationListener {
         handler.postDelayed(tick, 5000);
     }
     private static String hour(long t) {
-        SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.FRANCE); f.setTimeZone(TimeZone.getTimeZone("Europe/Paris")); return f.format(new Date(t));
+        SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.FRANCE); return f.format(new Date(t));
     }
 
     @Override public void onLocationChanged(Location l) {

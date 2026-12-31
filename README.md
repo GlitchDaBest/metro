@@ -1,6 +1,6 @@
 # Voie Libre
 
-Le « Waze » des transports en commun, en application Android : métro, RER, trains, trams, bus et cars. Pensée pour l'Île-de-France, utilisable dans toute la France.
+Le « Waze » des transports en commun, en application Android : métro, RER, trains, trams, bus et cars. Environ 480 réseaux de métropole et d'outre-mer : villes, cars et TER régionaux, bateaux, cars longue distance.
 Aucun serveur, aucune clé, aucun compte : l'application interroge directement des API publiques.
 
 ## Installer
@@ -28,7 +28,7 @@ Les contrôleurs ne peuvent pas être signalés : diffuser leur présence est pu
 
 - `www/` : l'interface (HTML, CSS, JavaScript sans dépendance à compiler). `data.js` parle à Transitous, `reports.js` gère les signalements, `guide.js` le guidage.
 - `app/` : l'application Android. `MainActivity` affiche l'interface embarquée, `RideService` prévient avant l'arrêt de descente même écran éteint.
-- `tools/lines.mjs` : met à jour `www/lines.json`. `tools/gps.mjs` : met à jour la liste des réseaux avec GPS.
+- `tools/lines.mjs` : met à jour `www/lines.json`. `tools/gps.mjs` : met à jour la liste des réseaux avec GPS. `python3 tools/networks.py` : met à jour l'annuaire des réseaux et de leurs lignes (`www/networks.json`), à relancer à chaque rentrée.
 
 ## Mises à jour
 

@@ -9,8 +9,16 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =
 export const device = store.get('device') || newId();
 store.set('device', device);
 
-const hm = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
+/* Métropole et outre-mer : [latitudes, longitudes, fuseau]. Les heures affichées sont celles du lieu consulté. */
+const ZONES = [[41.2, 51.2, -5.3, 9.7, 'Europe/Paris'], [15.7, 18.2, -63.3, -60.9, 'America/Guadeloupe'], [14.3, 15, -61.3, -60.7, 'America/Martinique'], [2, 6, -54.8, -51.4, 'America/Cayenne'], [-23, -19.5, 163.5, 168.2, 'Pacific/Noumea'], [-21.5, -20.7, 55.1, 56, 'Indian/Reunion'], [-13.2, -12.4, 44.8, 45.5, 'Indian/Mayotte']];
+const zoneOf = (p) => ZONES.find(([a, b, c, d]) => p.lat > a && p.lat < b && p.lon > c && p.lon < d)?.[4];
+export const inFrance = (p) => !!zoneOf(p);
+let hm; let zone; let dayOf; let dayName;
+export function setPlace(p) { const z = zoneOf(p) || 'Europe/Paris'; if (z !== zone) { zone = z; hm = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: z }); dayOf = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeZone: z }); dayName = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: z }); } }
+setPlace({ lat: 48.85, lon: 2.34 });
 export const time = (t) => hm.format(t);
+/** « lun. 4 janv. » si ce n'est ni aujourd'hui ni dans les prochaines heures de la nuit, sinon rien. */
+export const day = (t, now = Date.now()) => (dayOf.format(t) === dayOf.format(now) || Math.abs(t - now) < 6 * 3600e3 ? '' : dayName.format(t));
 export const mins = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
 export const ago = (t) => { const m = Math.floor((Date.now() - t) / 60e3); return m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : `il y a ${Math.floor(m / 60)} h`; };
 export const meters = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
@@ -19,7 +27,7 @@ export function dist(a, b) {
   return Math.hypot((b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), (b.lat - a.lat) * r) * 6371000;
 }
 
-export const MODES = { metro: 'Métro', rer: 'RER', train: 'Train', tram: 'Tram', bus: 'Bus', car: 'Car', cable: 'Câble' };
+export const MODES = { metro: 'Métro', rer: 'RER', train: 'Train', tram: 'Tram', bus: 'Bus', car: 'Car', boat: 'Bateau', cable: 'Câble' };
 export const lineName = (l) => (l.mode === 'tram' && /^t/i.test(l.code) ? `Tram ${l.code}` : `${MODES[l.mode] || 'Ligne'} ${l.code}`);
 /** Les titres officiels commencent souvent déjà par le nom de la ligne. */
 export const alertTitle = (a) => { const n = lineName(a.line); return a.kind !== 'rider' && /^(lignes?|métro|metro|rer|bus|tram|train|car)\b/i.test(a.title) ? a.title : `${n} : ${a.title}`; };
@@ -32,7 +40,7 @@ export function waitHtml(at, { realtime = true, cancelled = false, atStop = fals
 function waitText(at, dock) {
   const m = Math.floor((at - Date.now()) / 60e3);
   if (dock) return 'À quai';
-  return m < 1 ? '&lt;1<small>min</small>' : m < 60 ? `${m}<small>min</small>` : time(at);
+  return m < 1 ? '&lt;1<small>min</small>' : m < 60 ? `${m}<small>min</small>` : `${day(at) ? `<small>${day(at).split(' ').slice(0, 2).join(' ')}</small> ` : ''}${time(at)}`;
 }
 export function tickWaits() {
   for (const el of document.querySelectorAll('.screen[data-at]')) {
@@ -55,10 +63,11 @@ export const ICONS = {
   back: '<path d="M15 5 8 12l7 7"/>', star: '<path d="m12 3.500 2.600 5.400 5.900.8-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900L3.500 9.700l5.900-.8z"/>',
   swap: '<path d="M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
   voice: '<path d="M4 10v4h3l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11"/>', mute: '<path d="M4 10v4h3l5 4V6l-5 4zM16 10l5 5M21 10l-5 5"/>',
+  net: '<circle cx="5" cy="6" r="2.500"/><circle cx="19" cy="6" r="2.500"/><circle cx="12" cy="18" r="2.500"/><path d="M7.500 6h9M6.300 8.200l4.500 7.600M17.700 8.200l-4.500 7.600"/>',
   prev: '<path d="M15 5 8 12l7 7"/>', next: '<path d="m9 5 7 7-7 7"/>',
 };
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ICONS.incident}</svg>`;
-export const KIND_COLOR = { crowd: '#7a3fb0', delay: '#b35300', stopped: '#c4231c', skipped: '#c4231c', incident: '#c4231c', access: '#1f5fae', heat: '#b8431a', clear: '#0c7a4a' };
+export const KIND_COLOR = { crowd: '#7a3fb0', delay: '#b35300', stopped: '#c4231c', skipped: '#c4231c', incident: '#c4231c', access: '#1f5fae', heat: '#b8431a', clear: '#0c7a4a', net: '#1f47b8' };
 export const dot = (type, small) => `<span class="dot${small ? ' s' : ''}" style="--k:${KIND_COLOR[type] || '#57607a'}">${icon(type)}</span>`;
 
 let toastTimer;

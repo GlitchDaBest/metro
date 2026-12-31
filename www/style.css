@@ -46,7 +46,7 @@ body.full #floats{visibility:hidden}
 #grip{height:26px;flex:none;display:grid;place-items:center;touch-action:none;cursor:grab}
 #grip i{width:40px;height:4px;border-radius:2px;background:var(--rule)}
 #view{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 16px 24px}
-#tabs{position:fixed;z-index:31;left:0;right:0;bottom:0;height:var(--tabs);padding-bottom:var(--sab);display:grid;grid-template-columns:repeat(4,1fr);background:var(--paper);border-top:1px solid var(--rule)}
+#tabs{position:fixed;z-index:31;left:0;right:0;bottom:0;height:var(--tabs);padding-bottom:var(--sab);display:grid;grid-template-columns:repeat(5,1fr);background:var(--paper);border-top:1px solid var(--rule)}
 #tabs button{display:grid;justify-items:center;align-content:center;gap:2px;font-size:.76rem;font-weight:650;color:var(--soft)}
 #tabs button[aria-current]{color:var(--blue-2)}
 #tabs button[aria-current] svg{stroke-width:2.600}
@@ -176,3 +176,4 @@ dialog::backdrop{background:#0a143680}
 .leaflet-marker-icon.stopm{background:#fff;border:3px solid #101730;border-radius:50%}
 .leaflet-marker-icon.rep{border:2px solid #fff;box-shadow:0 1px 5px #0007}
 .leaflet-marker-icon.me{background:#1f6bff;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 7px #1f6bff40}
+details.region{border-bottom:1px solid var(--rule)}

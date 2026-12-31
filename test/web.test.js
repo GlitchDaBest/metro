@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, searchLines, setLines, severityOf } from '../www/data.js';
+import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
+import { find, network, setNetworks } from '../www/networks.js';
+import { inFrance, setPlace, time } from '../www/core.js';
 import { address, decodeFeed, setFeeds, shortId, split } from '../www/fleet.js';
 
 setLines(JSON.parse(readFileSync(new URL('../www/lines.json', import.meta.url))));
@@ -78,3 +80,22 @@ test('GPS : relais officiel lu directement, autres serveurs par l’application'
   assert.equal(address('fr-a'), 'https://proxy.transport.data.gouv.fr/resource/a'); assert.equal(address('fr-b--1'), '/gps/fr-b--1');
 });
 test('GPS : identifiants abrégés', () => assert.deepEqual(['64019{3_48}-Sept', 'ATOUMOD041:ServiceJourney:45:LOC', '46', '3-45'].map(shortId), ['64019', '45', undefined, undefined]));
+const directoryFile = JSON.parse(readFileSync(new URL('../www/networks.json', import.meta.url)));
+test('annuaire : réseaux régionaux, lignes et recherche partout en France', () => {
+  setNetworks(directoryFile); const paris = { lat: 48.86, lon: 2.35 }; const rennes = { lat: 48.11, lon: -1.68 };
+  const names = (q, at = paris) => find(q, at).nets.map((n) => n.name);
+  assert.ok(names('breizhgo').includes('BreizhGo Car') && names('BreizhGo').includes('BreizhGo TER')); for (const q of ['lyon', 'marseille', 'nomad', 'lio', 'réunion', 'flixbus', 'corse']) assert.ok(names(q).length, q);
+  assert.equal(find('rennes c3', paris).lines[0].code, 'C3'); assert.equal(find('c3', rennes).lines[0].net.name, 'STAR'); assert.equal(find('c3', paris).lines.some((l) => l.net.name === 'STAR'), false);
+  const l = find('tram a bordeaux', paris).lines[0]; assert.deepEqual([l.mode, l.code], ['tram', 'A']); assert.equal(lineById(l.id), l); assert.ok(l.stops[0].startsWith('fr-'));
+  assert.ok(find('((( *', paris)); assert.equal(network('constructor'), null);
+});
+test('annuaire : une course publiée sous un autre identifiant est reconnue', () => {
+  const d = (code, mode, destination, name = '') => ({ destination, line: { id: 'autre', code, mode, name } }); const ter = { id: 'x', code: 'P11', mode: 'train', name: 'GUINGAMP - CARHAIX' }; const car = { id: 'y', code: '229', mode: 'bus', name: 'Carhaix-Rennes' };
+  assert.deepEqual([sameLine(ter, d('TER', 'train', 'Carhaix')), sameLine(ter, d('TER', 'train', 'Brest')), sameLine(car, d('229', 'car', 'Gare routière', 'Carhaix - Rennes')), sameLine(car, d('230', 'car', 'Rennes')), sameLine(car, d('229', 'tram', 'Rennes'))], [true, false, true, false, false]);
+  assert.deepEqual(['TER 855363', 'TGV INOUI 8816', 'EST 9043', 'T1'].map((displayName) => lineOf({ mode: 'REGIONAL_RAIL', displayName }).code), ['TER', 'TGV', 'Eurostar', 'T1']);
+});
+test('heures : fuseau du lieu consulté', () => {
+  const t = Date.UTC(2026, 0, 5, 12); setPlace({ lat: -20.9, lon: 55.45 }); assert.equal(time(t), '16:00'); setPlace(paris2); assert.equal(time(t), '13:00');
+  assert.ok(inFrance({ lat: 14.6, lon: -61.07 }) && !inFrance({ lat: 40.4, lon: -3.7 }));
+});
+const paris2 = { lat: 48.86, lon: 2.35 };
