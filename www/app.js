@@ -42,11 +42,11 @@ function go(name, params = {}, { replace = false } = {}) {
 }
 addEventListener('popstate', (e) => { if ($('#dialog').open) $('#dialog').close(); show(e.state?.name || 'around', e.state?.params || {}); });
 const back = (fallback = 'around') => (history.state?.depth ? history.back() : go(fallback, {}, { replace: true }));
-const TAB = { around: 'around', stop: 'around', trip: 'trip', journey: 'trip', traffic: 'traffic', nets: 'nets', net: 'nets', favs: 'favs' };
+const TAB = { around: 'around', stop: 'around', trip: 'trip', journey: 'trip', traffic: 'traffic', nets: 'nets', net: 'nets', favs: 'favs', updates: 'favs' };
 function show(name, params) {
   current = { name, params }; const t = ++token; clearInterval(timer);
   for (const b of document.querySelectorAll('#tabs button')) b.toggleAttribute('aria-current', b.dataset.tab === TAB[name]);
-  view.scrollTop = 0; quick();
+  view.scrollTop = 0; quick(); notices();
   VIEWS[name](params, () => t === token);
 }
 /** Rafraîchit la vue courante tant qu'elle est affichée et que l'écran est allumé. */
@@ -259,11 +259,36 @@ const VIEWS = {
   favs(_, live) {
     setSheet(2); void live;
     const place = (k, n) => `<div class="row"><button class="grow" data-act="${favs[k] ? 'quick' : 'search'}" data-k="${k}" data-pick="${k}"><strong>${n}</strong><span class="soft clip">${favs[k] ? esc(favs[k].name) : 'Ajouter une adresse'}</span></button>${favs[k] ? `<button class="btn alt" data-act="search" data-pick="${k}">Modifier</button>` : ''}</div>`;
-    view.innerHTML = `<h1 style="margin-bottom:8px">Favoris</h1>${place('home', 'Domicile')}${place('work', 'Travail')}
+    view.innerHTML = `<div class="head"><h1 class="grow">Favoris</h1><button class="btn alt small" data-act="updates">Mises à jour${state.update?.state === 'available' ? '<i class="new" aria-label="nouvelle version disponible"></i>' : ''}</button></div>${place('home', 'Domicile')}${place('work', 'Travail')}
       <h2>Lignes</h2>${favs.lines.map((l) => `<button class="row" data-act="line" data-id="${esc(l.id)}" data-stop="${esc(l.stop || '')}">${badge(l)}<span class="grow"><strong>${esc(lineName(l))}</strong><span class="${lineState(l.id)[0]}">${esc(worst(l.id)?.title || lineState(l.id)[1])}</span></span></button>`).join('') || '<p class="soft">Ouvrez une ligne et touchez l’étoile pour être alerté de ses perturbations.</p>'}
       <h2>Arrêts</h2>${favs.stops.map((s) => `<button class="row" data-act="stop" data-id="${esc(s.id)}"><span class="grow"><strong>${esc(s.name)}</strong></span></button>`).join('') || '<p class="soft">Ouvrez un arrêt et touchez l’étoile pour le retrouver ici.</p>'}
-      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p><p class="soft">${native ? `Version ${esc(native.version())}. ` : ''}Lignes et réseaux ${syncedAt() ? `actualisés ${ago(syncedAt())}` : 'fournis avec l’application, actualisés chaque semaine'}.</p><div class="btns"><button class="btn alt" data-act="checkupdate">Tout mettre à jour</button></div>`;
+      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>`;
     current.redraw = () => VIEWS.favs(_, live);
+  },
+
+  updates(_, live) {
+    setSheet(2);
+    const draw = () => {
+      if (!live()) return; const u = state.update || {}; const v = esc(u.version || ''); const size = u.size ? `, ${(u.size / 1e6).toFixed(1).replace('.', ',')} Mo` : ''; const when = u.date ? ` du ${new Date(u.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
+      const news = u.notes ? `<h2>Nouveautés</h2><p class="notes">${esc(u.notes.replace(/\r/g, '').replace(/^#+ */gm, '').replace(/^[*-] /gm, '• ').replace(/\*\*/g, ''))}</p>` : '';
+      const check = '<div class="btns"><button class="btn" data-act="checkapp">Vérifier les mises à jour</button></div>';
+      const box = !native ? '<p class="soft">Les mises à jour de l’application se font depuis la version Android.</p>' : {
+        checking: '<p><b>Recherche d’une nouvelle version…</b></p><div class="progress wait"><i></i></div>',
+        available: `<p><b>La version ${v} est disponible</b></p><p class="soft">Version${when}${size}</p><div class="btns"><button class="btn" data-act="update">Télécharger et installer</button></div>${news}`,
+        downloading: `<p><b>Téléchargement de la version ${v}</b> ${esc(u.detail || '0')} %</p><div class="progress" role="progressbar" aria-valuenow="${esc(u.detail || '0')}"><i style="width:${esc(u.detail || '0')}%"></i></div>`,
+        installing: `<p><b>Installation de la version ${v}…</b></p><p class="soft">Si Android le demande, touchez « Mettre à jour ». L’application se fermera ensuite.</p><div class="progress wait"><i></i></div>`,
+        permission: '<p><b>Une autorisation est nécessaire</b></p><p class="soft">Activez « Autoriser cette source » pour Voie Libre, puis revenez ici : le téléchargement démarrera.</p><div class="btns"><button class="btn" data-act="update">Ouvrir le réglage</button></div>',
+        error: `<p class="blocking"><b>${esc(u.detail || 'La mise à jour a échoué.')}</b></p><div class="btns"><button class="btn" data-act="update">Réessayer</button></div>`,
+        current: `<p class="good"><b>L’application est à jour</b></p>${check}`,
+        none: `<p><b>Aucune version n’est encore publiée</b></p><p class="soft">Rien n’est proposé en téléchargement pour le moment.</p>${check}`,
+        offline: `<p class="delay"><b>Vérification impossible</b></p><p class="soft">Contrôlez votre connexion, puis réessayez.</p>${check}`,
+      }[u.state] || check;
+      view.innerHTML = `${heading(`<h1>Mises à jour</h1>${native ? `<p class="soft">Version installée : ${esc(native.version())}</p>` : ''}`)}
+        <h2>Application</h2>${box}
+        <h2>Lignes et réseaux</h2><p class="soft">${syncedAt() ? `Actualisés ${ago(syncedAt())}` : 'Fournis avec l’application'}, puis chaque semaine automatiquement. Les horaires sont toujours en direct.</p>
+        <div class="btns"><button class="btn alt" data-act="checkdata"${state.syncing ? ' disabled' : ''}>${state.syncing ? 'Actualisation…' : 'Actualiser les lignes'}</button></div>`;
+    };
+    current.redraw = draw; draw(); if (native && !['available', 'downloading', 'installing', 'permission'].includes(state.update?.state)) ACT.checkapp();
   },
 };
 const netInfo = (n) => [n.city !== n.region && n.city, n.region, n.count && `${n.count} ligne${n.count > 1 ? 's' : ''}`].filter(Boolean).join(', ');
@@ -371,17 +396,14 @@ async function loadDisruptions(all = false) {
 }
 
 function notices() {
-  const u = state.update; const v = esc(u?.version || '');
-  const update = u?.hidden ? '' : { available: `Version ${v} disponible <button data-act="update">Mettre à jour</button><button data-act="updatelater">Plus tard</button>`, downloading: `Téléchargement de la version ${v} : ${esc(u?.detail || '0')} %`, permission: 'Autorisez Voie Libre à installer ses mises à jour, puis revenez ici.', error: `${esc(u?.detail || '')} <button data-act="update">Réessayer</button><button data-act="updatelater">Fermer</button>` }[u?.state];
-  $('#notices').innerHTML = (gps.error === 'denied' && !state.home ? '<div class="notice">Localisation refusée : carte centrée sur Châtelet</div>' : '') + (update ? `<div class="notice">${update}</div>` : '');
+  const u = state.update; const v = esc(u?.version || ''); const shown = u?.state === 'available' && !u.hidden && current?.name !== 'updates';
+  $('#notices').innerHTML = (gps.error === 'denied' && !state.home ? '<div class="notice">Localisation refusée : carte centrée sur Châtelet</div>' : '')
+    + (shown ? `<div class="notice">Version ${v} disponible <button data-act="updates">Voir</button><button data-act="updatelater">Plus tard</button></div>` : '');
 }
-/* Mises à jour : Updater.java cherche, télécharge et installe ; il nous dit où il en est. */
+/* Mises à jour : Updater.java interroge l'API GitHub, télécharge et installe ; il nous dit où il en est. */
 window.vlUpdate = (u) => {
-  const asked = state.asked; if (u.state !== 'downloading') state.asked = false;
-  if (u.state === 'available' && !asked && store.get('later', '') === u.version && !state.update) u.hidden = true; // déjà refusée au démarrage
-  if (asked && u.state === 'current') toast('Vous avez la dernière version.');
-  if (asked && u.state === 'offline') toast('Impossible de vérifier les mises à jour pour le moment.');
-  if (u.state !== 'offline') { state.update = u; notices(); }
+  if (u.state === 'available' && store.get('later', '') === u.version) u.hidden = true; // bandeau déjà refusé ; l'écran dédié la propose toujours
+  state.update = u; notices(); if (['updates', 'favs'].includes(current?.name)) current.redraw?.();
 };
 onVehicle((v) => go('line', { id: v.line.id, trip: v.id }));
 
@@ -394,9 +416,11 @@ const ACT = {
   search: (d) => go('search', { pick: d.pick || 'any' }), pick: (d) => pick(current.items[d.i]),
   stop: (d) => go('stop', { id: d.id }), line: (d) => go('line', { id: d.id, trip: d.trip || undefined, stop: d.stop || undefined }), 
   mode: (d) => { toggle(state.modes, d.k); if (current.redraw && current.name === 'traffic') current.redraw(); else show(current.name, current.params); },
-  checkupdate: async (d, b) => { b.disabled = true; toast('Mise à jour des lignes et des réseaux…'); state.asked = !!native; state.update = null; const ok = await refreshData(setLines, true).catch(() => false); if (!ok) toast('Certaines données n’ont pas pu être mises à jour. Réessayez plus tard.'); else if (!native) toast('Données à jour.'); native?.checkUpdate(); if (current?.name === 'favs') show('favs', {}); },
+  updates: () => go('updates'),
+  checkapp: () => { state.update = { state: 'checking' }; if (current.name === 'updates') current.redraw?.(); native.checkUpdate(); },
+  checkdata: async () => { state.syncing = true; current.redraw?.(); const ok = await refreshData(setLines, true).catch(() => false); state.syncing = false; toast(ok ? 'Lignes et réseaux à jour.' : 'Certaines données n’ont pas pu être mises à jour. Réessayez plus tard.'); if (current.name === 'updates') current.redraw?.(); },
   update: () => native.installUpdate(),
-  updatelater: () => { store.set('later', state.update.version); state.update = null; notices(); },
+  updatelater: () => { store.set('later', state.update.version); state.update.hidden = true; notices(); },
   net: (d) => go('net', { id: d.id }),
   locate: () => { startGps(); if (guide.active && recenter()) return; if (gps.pos) { const p = usable(gps.pos); if (!p) { toast('Vous êtes hors de France : la carte reste sur Paris.'); return; } state.home = p; focus(p); if (current.name === 'around') show('around', {}); } else toast(gps.error === 'denied' ? 'Autorisez la localisation dans les réglages du téléphone.' : 'Recherche de votre position…'); },
   layers: openLayers, layer: (d) => { setMapPref(d.k, d.v === '1'); openLayers(); },

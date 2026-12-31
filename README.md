@@ -32,7 +32,7 @@ Les contrôleurs ne peuvent pas être signalés : diffuser leur présence est pu
 
 ## Mises à jour
 
-L'application cherche une nouvelle version au démarrage dans les « Releases » de ce dépôt, qui doit donc être public. Elle vérifie l'empreinte du fichier, et Android refuse tout APK signé avec une autre clé.
+L'application interroge l'API GitHub des « Releases » de ce dépôt, qui doit donc être public, au démarrage et depuis Favoris → Mises à jour. Une Release avec un tag `vX.Y` et un fichier `.apk` suffit. L'empreinte du fichier est vérifiée, et Android refuse tout APK signé avec une autre clé.
 
 Pour publier : augmenter `versionCode` et `versionName` dans `app/build.gradle`, pousser sur `main`, puis lancer `tools/release.sh "Ce qui change"`.
 
@@ -50,7 +50,7 @@ Pour signer, placer `voie-libre.jks` et `keystore.properties` à la racine (jama
 
 ## Données à jour sans nouvelle version
 
-`www/sync.js` interroge directement les API publiques depuis le téléphone, une fois par semaine ou avec « Tout mettre à jour » (Favoris) : lignes d'Île-de-France (IDFM), réseaux avec GPS (transport.data.gouv.fr) et annuaire national (`www/networks.json` de ce dépôt, s'il est public). Les lignes nouvelles d'une ville sont demandées à Transitous à l'ouverture de son réseau. Horaires et perturbations sont toujours lus en direct.
+`www/sync.js` interroge directement les API publiques depuis le téléphone, une fois par semaine ou avec « Actualiser les lignes » (Favoris → Mises à jour) : lignes d'Île-de-France (IDFM), réseaux avec GPS (transport.data.gouv.fr) et annuaire national (`www/networks.json` de ce dépôt, s'il est public). Les lignes nouvelles d'une ville sont demandées à Transitous à l'ouverture de son réseau. Horaires et perturbations sont toujours lus en direct.
 
 ## Carte
 

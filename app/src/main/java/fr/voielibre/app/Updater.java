@@ -14,12 +14,14 @@ import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,13 +31,15 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /** Mises à jour depuis les « Releases » GitHub du projet. Android n'accepte de toute façon qu'un APK signé par la même clé. */
 final class Updater {
-    static final String BASE = "https://github.com/GlitchDaBest/metro/releases/latest/download/";
+    static final String DOWNLOADS = "https://github.com/GlitchDaBest/metro/releases/download/";
+    static String api = "https://api.github.com/repos/GlitchDaBest/metro/releases?per_page=10"; // remplacée dans les tests
     private static final String RESULT = "fr.voielibre.app.INSTALLATION";
     private static final int MAX = 100_000_000;
     private final Activity activity;
@@ -45,14 +49,33 @@ final class Updater {
     private volatile boolean waitingPermission;
     private volatile boolean installing;
 
+    /** Une version publiée, telle que la décrit l'API GitHub. */
     static final class Release {
-        final int code; final String name, notes, sha256;
-        private Release(JSONObject o) throws JSONException {
-            code = o.getInt("versionCode"); name = o.getString("versionName"); notes = o.optString("notes"); sha256 = o.getString("sha256").toLowerCase();
-            if (!sha256.matches("[0-9a-f]{64}")) throw new JSONException("Empreinte invalide");
+        final String name, notes, date, url, sha256; final long size;
+        private Release(String name, JSONObject o, JSONObject apk) throws JSONException {
+            this.name = name; notes = o.isNull("body") ? "" : o.optString("body"); date = o.optString("published_at"); url = apk.getString("browser_download_url"); size = apk.optLong("size");
+            String d = apk.isNull("digest") ? "" : apk.optString("digest").toLowerCase(Locale.ROOT); sha256 = d.matches("sha256:[0-9a-f]{64}") ? d.substring(7) : null;
         }
-        /** Renvoie la version publiée si elle est plus récente, sinon null. */
-        static Release newer(String json, int installed) throws JSONException { Release r = new Release(new JSONObject(json)); return r.code > installed ? r : null; }
+        /** La plus récente des versions publiées avec un APK, ou null. Brouillons, essais et fichiers venus d'ailleurs sont ignorés. */
+        static Release latest(String json) throws JSONException {
+            JSONArray all = new JSONArray(json); Release best = null;
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject o = all.getJSONObject(i); String name = o.optString("tag_name").replaceFirst("^[vV]", "");
+                if (o.optBoolean("draft") || o.optBoolean("prerelease") || !name.matches("\\d{1,4}(\\.\\d{1,4}){0,3}") || best != null && compare(name, best.name) <= 0) continue;
+                JSONArray files = o.optJSONArray("assets");
+                for (int k = 0; files != null && k < files.length(); k++) {
+                    JSONObject f = files.getJSONObject(k);
+                    if (f.optString("name").endsWith(".apk") && f.optString("browser_download_url").startsWith(DOWNLOADS)) { best = new Release(name, o, f); break; }
+                }
+            }
+            return best;
+        }
+        /** Compare 1.10 et 1.9 nombre par nombre. */
+        static int compare(String a, String b) {
+            String[] x = a.split("\\."), y = b.split("\\.");
+            for (int i = 0; i < Math.max(x.length, y.length); i++) { int d = (i < x.length ? Integer.parseInt(x[i]) : 0) - (i < y.length ? Integer.parseInt(y[i]) : 0); if (d != 0) return d; }
+            return 0;
+        }
     }
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -78,16 +101,19 @@ final class Updater {
     void close() { activity.unregisterReceiver(receiver); worker.shutdownNow(); }
 
     void check() {
+        if (installing) return;
         worker.execute(() -> {
             try {
-                ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(BASE + "version.json", o, 100_000, null);
-                PackageInfo p = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
-                release = Release.newer(new String(o.toByteArray(), StandardCharsets.UTF_8), p.versionCode);
-                tell(release == null ? "current" : "available", null);
+                ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(api, o, 2_000_000, null);
+                Release r = Release.latest(new String(o.toByteArray(), StandardCharsets.UTF_8)); PackageInfo p = installed();
+                release = r != null && Release.compare(r.name, p.versionName) > 0 ? r : null;
+                tell(release != null ? "available" : r == null ? "none" : "current", null);
+            } catch (FileNotFoundException e) { release = null; tell("none", null); // dépôt privé ou sans version publiée
             } catch (IOException e) { tell("offline", null);
-            } catch (JSONException | PackageManager.NameNotFoundException e) { Log.w("VoieLibre", "Version illisible", e); tell("offline", null); }
+            } catch (JSONException | PackageManager.NameNotFoundException | RuntimeException e) { Log.w("VoieLibre", "Version illisible", e); tell("offline", null); }
         });
     }
+    private PackageInfo installed() throws PackageManager.NameNotFoundException { return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0); }
 
     void install() {
         if (release == null || installing) return;
@@ -101,12 +127,12 @@ final class Updater {
             File apk = new File(activity.getCacheDir(), "mise-a-jour.apk");
             try {
                 MessageDigest sha = MessageDigest.getInstance("SHA-256");
-                try (OutputStream out = new FileOutputStream(apk)) { copy(BASE + "voie-libre.apk", out, MAX, sha); }
-                if (!hex(sha.digest()).equals(r.sha256)) throw new IOException("Fichier incomplet ou modifié");
+                try (OutputStream out = new FileOutputStream(apk)) { copy(r.url, out, MAX, sha); }
+                if (r.sha256 != null && !hex(sha.digest()).equals(r.sha256)) throw new IOException("Fichier incomplet ou modifié");
                 PackageInfo p = activity.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
-                if (p == null || !activity.getPackageName().equals(p.packageName) || p.versionCode != r.code) throw new IOException("APK inattendu");
-                commit(apk);
-            } catch (IOException | NoSuchAlgorithmException | RuntimeException e) {
+                if (p == null || !activity.getPackageName().equals(p.packageName) || p.versionCode <= installed().versionCode) throw new IOException("APK inattendu");
+                tell("installing", null); commit(apk);
+            } catch (IOException | NoSuchAlgorithmException | PackageManager.NameNotFoundException | RuntimeException e) {
                 Log.w("VoieLibre", "Mise à jour", e); installing = false; tell("error", "Téléchargement impossible. Réessayez plus tard.");
             } finally { apk.delete(); }
         });
@@ -138,6 +164,7 @@ final class Updater {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(10_000); c.setReadTimeout(20_000); c.setRequestProperty("User-Agent", "VoieLibre-Android");
         try {
+            if (c.getResponseCode() == 404) throw new FileNotFoundException(url);
             if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
             int total = 0; int size = c.getContentLength(); int shown = -1; byte[] b = new byte[32768];
             try (InputStream in = c.getInputStream()) {
@@ -145,14 +172,14 @@ final class Updater {
                     if ((total += n) > max) throw new IOException("Trop gros");
                     out.write(b, 0, n); if (sha == null) continue;
                     sha.update(b, 0, n); int percent = size > 0 ? (int) (100L * total / size) : 0;
-                    if (percent / 10 != shown) { shown = percent / 10; tell("downloading", String.valueOf(percent)); }
+                    if (percent / 2 != shown) { shown = percent / 2; tell("downloading", String.valueOf(percent)); }
                 }
             }
         } finally { c.disconnect(); }
     }
     private void tell(String state, String detail) {
         Release r = release;
-        try { listener.accept(new JSONObject().put("state", state).put("detail", detail).put("version", r == null ? null : r.name).put("notes", r == null ? null : r.notes)); }
+        try { listener.accept(new JSONObject().put("state", state).put("detail", detail).put("version", r == null ? null : r.name).put("notes", r == null ? null : r.notes).put("size", r == null ? null : r.size).put("date", r == null ? null : r.date)); }
         catch (JSONException e) { throw new IllegalStateException(e); }
     }
     static String hex(byte[] b) { StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format("%02x", x)); return s.toString(); }

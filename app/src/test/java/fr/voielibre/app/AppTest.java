@@ -66,13 +66,34 @@ public class AppTest {
         assertEquals("trajet + descente", 2, shadowOf(m).size());
     }
 
-    @Test public void updatesOnlyToNewerValidVersions() throws Exception {
-        String sha = "ab".repeat(32), json = "{\"versionCode\":3,\"versionName\":\"1.2\",\"sha256\":\"" + sha + "\"}";
-        assertEquals("1.2", Updater.Release.newer(json, 2).name);
-        assertNull(Updater.Release.newer(json, 3)); assertNull(Updater.Release.newer(json, 4));
-        assertThrows(org.json.JSONException.class, () -> Updater.Release.newer(json.replace(sha, "x"), 2));
-        assertThrows(org.json.JSONException.class, () -> Updater.Release.newer("<html>", 2));
+    static String release(String tag, String url, String more) {
+        return "{\"tag_name\":\"" + tag + "\",\"body\":null,\"published_at\":\"2027-01-01T10:00:00Z\"" + more + ",\"assets\":[{\"name\":\"notes.txt\",\"browser_download_url\":\"x\"},{\"name\":\"voie-libre.apk\",\"size\":1200,\"digest\":\"sha256:" + "ab".repeat(32) + "\",\"browser_download_url\":\"" + url + "\"}]}";
+    }
+    @Test public void picksNewestPublishedRelease() throws Exception {
+        String ok = Updater.DOWNLOADS + "v/voie-libre.apk";
+        Updater.Release r = Updater.Release.latest("[" + release("v1.9", ok, "") + "," + release("v1.10", ok, "") + "," + release("v2.0", ok, ",\"draft\":true") + "," + release("v3.0", "https://exemple.fr/a.apk", "") + "," + release("nightly", ok, "") + "]");
+        assertEquals("1.10", r.name); assertEquals("ab".repeat(32), r.sha256); assertEquals("", r.notes); assertEquals(1200, r.size);
+        assertNull(Updater.Release.latest("[]")); assertThrows(org.json.JSONException.class, () -> Updater.Release.latest("<html>"));
+        assertTrue(Updater.Release.compare("1.6", "1.5") > 0); assertEquals(0, Updater.Release.compare("1.6", "1.6.0")); assertTrue(Updater.Release.compare("1.6", "1.10") < 0);
         assertEquals("00ff", Updater.hex(new byte[]{0, -1}));
+    }
+    @Test public void checksGithubAndReportsState() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> body = new java.util.concurrent.atomic.AtomicReference<>();
+        java.net.ServerSocket server = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"));
+        Thread t = new Thread(() -> { while (!server.isClosed()) try (java.net.Socket c = server.accept()) {
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream())); for (String l; (l = in.readLine()) != null && !l.isEmpty(); ) { }
+            String b = body.get(); byte[] d = (b == null ? "{}" : b).getBytes(); c.getOutputStream().write(("HTTP/1.1 " + (b == null ? "404 Not Found" : "200 OK") + "\r\nConnection: close\r\nContent-Length: " + d.length + "\r\n\r\n").getBytes()); c.getOutputStream().write(d); c.getOutputStream().flush();
+        } catch (java.io.IOException e) { /* fin du test */ } });
+        t.setDaemon(true); t.start(); String before = Updater.api; Updater.api = "http://127.0.0.1:" + server.getLocalPort() + "/";
+        java.util.concurrent.BlockingQueue<org.json.JSONObject> seen = new java.util.concurrent.LinkedBlockingQueue<>();
+        Updater u = new Updater(Robolectric.buildActivity(android.app.Activity.class).setup().get(), seen::add);
+        try {
+            u.check(); assertEquals("none", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
+            body.set("[" + release("v999.0", Updater.DOWNLOADS + "a.apk", "") + "]"); u.check();
+            org.json.JSONObject o = seen.poll(10, java.util.concurrent.TimeUnit.SECONDS); assertEquals("available", o.getString("state")); assertEquals("999.0", o.getString("version")); assertEquals(1200, o.getLong("size"));
+            body.set("[" + release("v0.1", Updater.DOWNLOADS + "a.apk", "") + "]"); u.check(); assertEquals("current", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
+            server.close(); u.check(); assertEquals("offline", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
+        } finally { u.close(); Updater.api = before; server.close(); }
     }
     @Test public void gpsFeedsLimitedToOfficialCatalogue() throws Exception {
         assertTrue(FeedStream.address("3a40f4e7-3068-43d2-9cd1-7b33cb0c2fe5").startsWith("https://www.data.gouv.fr/"));
