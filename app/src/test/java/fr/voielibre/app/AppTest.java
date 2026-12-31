@@ -74,11 +74,10 @@ public class AppTest {
         assertThrows(org.json.JSONException.class, () -> Updater.Release.newer("<html>", 2));
         assertEquals("00ff", Updater.hex(new byte[]{0, -1}));
     }
-    @Test public void gpsFeedsLimitedToBundledList() throws Exception {
-        android.content.res.AssetManager a = RuntimeEnvironment.getApplication().getAssets();
-        assertTrue(FeedStream.address(a, "fr-ametis").startsWith("https://"));
-        assertThrows(java.io.IOException.class, () -> FeedStream.address(a, "https://exemple.fr/"));
-        assertThrows(java.io.IOException.class, () -> new FeedStream(a, "inconnu").read());
+    @Test public void gpsFeedsLimitedToOfficialCatalogue() throws Exception {
+        assertTrue(FeedStream.address("3a40f4e7-3068-43d2-9cd1-7b33cb0c2fe5").startsWith("https://www.data.gouv.fr/"));
+        assertThrows(java.io.IOException.class, () -> FeedStream.address("https://exemple.fr/"));
+        assertThrows(java.io.IOException.class, () -> new FeedStream("../3a40f4e7").read());
     }
 
     static WebResourceRequest get(String url) {

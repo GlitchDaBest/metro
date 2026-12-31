@@ -1,7 +1,7 @@
 import { $, ago, alertTitle, badge, buzz, day, dist, dot, esc, gps, icon, inFrance, lineName, meters, mins, MODES, native, notify, setPlace, startGps, store, tickWaits, time, toast, waitHtml } from './core.js';
-import { api, forgetAlerts, idfLines, lineById, loadLines, nearParis } from './data.js';
-import { loadFeeds } from './fleet.js';
-import { linesOf, loadNetworks, network, networks, plainText } from './networks.js';
+import { api, forgetAlerts, idfLines, lineById, nearParis, setLines } from './data.js';
+import { discover, loadDirectory, loadTables, refreshData, syncedAt } from './sync.js';
+import { linesOf, network, networks, plainText } from './networks.js';
 import { connect, publish, REPORT_TYPES, vote } from './reports.js';
 import { CHATELET, drawLines, drawReports, drawStops, fit, focus, map, onVehicle, track } from './map.js';
 import { guide, guideAct, resumeGuide, startGuide } from './guide.js';
@@ -250,6 +250,8 @@ const VIEWS = {
       $('#results').innerHTML = l.slice(0, 100).map((x) => `<button class="row" data-act="line" data-id="${esc(x.id)}" data-stop="${esc(x.stops?.[0] || '')}">${badge(x)}<span class="grow"><strong class="clip">${esc(x.name || lineName(x))}</strong></span></button>`).join('') + (l.length > 100 ? `<p class="soft">${l.length - 100} autres lignes : précisez la recherche.</p>` : '') || '<p class="empty">Aucune ligne trouvée.</p>';
     };
     $('#lq')?.addEventListener('input', draw); draw();
+    // L'API complète l'annuaire : une ligne ouverte hier apparaît ici sans mise à jour de l'application
+    if (id !== 'idf' && n.region !== 'National') { const before = lines.length; await discover(n).catch(() => 0); if (live() && lines.length > before) { draw(); toast(`${lines.length - before} ligne${lines.length - before > 1 ? 's' : ''} ajoutée${lines.length - before > 1 ? 's' : ''} depuis l’API.`); } }
   },
 
   favs(_, live) {
@@ -258,7 +260,7 @@ const VIEWS = {
     view.innerHTML = `<h1 style="margin-bottom:8px">Favoris</h1>${place('home', 'Domicile')}${place('work', 'Travail')}
       <h2>Lignes</h2>${favs.lines.map((l) => `<button class="row" data-act="line" data-id="${esc(l.id)}" data-stop="${esc(l.stop || '')}">${badge(l)}<span class="grow"><strong>${esc(lineName(l))}</strong><span class="${lineState(l.id)[0]}">${esc(worst(l.id)?.title || lineState(l.id)[1])}</span></span></button>`).join('') || '<p class="soft">Ouvrez une ligne et touchez l’étoile pour être alerté de ses perturbations.</p>'}
       <h2>Arrêts</h2>${favs.stops.map((s) => `<button class="row" data-act="stop" data-id="${esc(s.id)}"><span class="grow"><strong>${esc(s.name)}</strong></span></button>`).join('') || '<p class="soft">Ouvrez un arrêt et touchez l’étoile pour le retrouver ici.</p>'}
-      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>${native ? `<p class="soft">Version ${esc(native.version())}</p><div class="btns"><button class="btn alt" data-act="checkupdate">Rechercher une mise à jour</button></div>` : ''}`;
+      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p><p class="soft">${native ? `Version ${esc(native.version())}. ` : ''}Lignes et réseaux ${syncedAt() ? `actualisés ${ago(syncedAt())}` : 'fournis avec l’application, actualisés chaque semaine'}.</p><div class="btns"><button class="btn alt" data-act="checkupdate">Tout mettre à jour</button></div>`;
     current.redraw = () => VIEWS.favs(_, live);
   },
 };
@@ -374,7 +376,7 @@ const ACT = {
   search: (d) => go('search', { pick: d.pick || 'any' }), pick: (d) => pick(current.items[d.i]),
   stop: (d) => go('stop', { id: d.id }), line: (d) => go('line', { id: d.id, trip: d.trip || undefined, stop: d.stop || undefined }), 
   mode: (d) => { toggle(state.modes, d.k); if (current.redraw && current.name === 'traffic') current.redraw(); else show(current.name, current.params); },
-  checkupdate: () => { state.asked = true; state.update = null; native.checkUpdate(); },
+  checkupdate: async (d, b) => { b.disabled = true; toast('Mise à jour des lignes et des réseaux…'); state.asked = !!native; state.update = null; const ok = await refreshData(setLines, true).catch(() => false); if (!ok) toast('Certaines données n’ont pas pu être mises à jour. Réessayez plus tard.'); else if (!native) toast('Données à jour.'); native?.checkUpdate(); if (current?.name === 'favs') show('favs', {}); },
   update: () => native.installUpdate(),
   updatelater: () => { store.set('later', state.update.version); state.update = null; notices(); },
   net: (d) => go('net', { id: d.id }),
@@ -396,7 +398,7 @@ document.addEventListener('change', (e) => { if (e.target.id === 'dir') { const 
 document.addEventListener('click', (e) => {
   const gd = e.target.closest('[data-guide]'); if (gd) { guideAct(gd.dataset.guide); return; }
   const tab = e.target.closest('[data-tab]'); if (tab) { go(tab.dataset.tab); return; }
-  const a = e.target.closest('[data-act]'); if (a) ACT[a.dataset.act]?.(a.dataset);
+  const a = e.target.closest('[data-act]'); if (a) ACT[a.dataset.act]?.(a.dataset, a);
   else if (e.target === $('#dialog')) $('#dialog').close();
 });
 guide.hooks.change = () => { if (guide.active) drawJourney({ sections: guide.active.j.sections.slice(guide.active.i) }); if (!guide.active && current?.name === 'journey') show('journey', current.params); else setSheet(snap); };
@@ -416,12 +418,14 @@ setInterval(tickWaits, 5000);
 window.vlBack = () => { if ($('#dialog').open) { $('#dialog').close(); return true; } if (history.state?.depth) { history.back(); return true; } return false; };
 setInterval(() => { if (!document.hidden) loadDisruptions(current?.name === 'traffic'); }, 300e3);
 history.replaceState({ name: 'around', params: {}, depth: 0 }, '');
-await Promise.all([loadLines().catch(() => toast('Référentiel des lignes illisible : couleurs approximatives.')), loadFeeds().catch(() => {})]);
+await loadTables(setLines).catch(() => toast('Référentiel des lignes illisible : couleurs approximatives.'));
 // On rouvre là où on était, sinon on laisse au GPS le temps de répondre avant de se rabattre sur Paris
 state.home = store.get('home', null); if (state.home) setPlace(state.home); startGps();
-const directory = loadNetworks().catch(() => toast('Annuaire des réseaux illisible.')); void directory;
+const directory = loadDirectory().catch(() => toast('Annuaire des réseaux illisible.')); void directory;
 if (!state.home) await Promise.race([new Promise((r) => { gps.listeners.add(r); }), new Promise((r) => { setTimeout(r, 2500); })]);
 show('around', {}); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
 connect(lineById, setReports);
 setTimeout(loadDisruptions, 4000); setTimeout(() => native?.checkUpdate(), 6000);
+/* Données : une actualisation par semaine, puis les lignes nouvelles autour de soi */
+setTimeout(async () => { await directory; await refreshData(setLines).catch(() => {}); if (state.home) await discover(state.home).catch(() => {}); }, 9000);
 map.invalidateSize();

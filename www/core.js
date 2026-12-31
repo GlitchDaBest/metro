@@ -20,7 +20,7 @@ export const time = (t) => hm.format(t);
 /** « lun. 4 janv. » si ce n'est ni aujourd'hui ni dans les prochaines heures de la nuit, sinon rien. */
 export const day = (t, now = Date.now()) => (dayOf.format(t) === dayOf.format(now) || Math.abs(t - now) < 6 * 3600e3 ? '' : dayName.format(t));
 export const mins = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
-export const ago = (t) => { const m = Math.floor((Date.now() - t) / 60e3); return m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : `il y a ${Math.floor(m / 60)} h`; };
+export const ago = (t) => { const m = Math.floor((Date.now() - t) / 60e3); return m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : m < 2880 ? `il y a ${Math.floor(m / 60)} h` : `il y a ${Math.floor(m / 1440)} jours`; };
 export const meters = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 export function dist(a, b) {
   const r = Math.PI / 180;

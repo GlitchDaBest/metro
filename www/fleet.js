@@ -2,7 +2,6 @@
    gps.json associe chaque réseau de Transitous à son flux (voir tools/gps.mjs). */
 export const MAX_AGE = 180e3; // au-delà, la position est trop vieille : on revient à l'estimation
 let feeds = {};
-export async function loadFeeds() { feeds = await (await fetch('gps.json')).json(); }
 export const setFeeds = (f) => { feeds = f; };
 
 /** « 20261231_17:40_fr-reseau_123 » donne ['fr-reseau', '123'] si ce réseau publie son GPS. */
@@ -50,7 +49,7 @@ export function decodeFeed(buf, now = Date.now()) {
 
 const DIRECT = 'https://proxy.transport.data.gouv.fr/';
 /* Hors du relais officiel, beaucoup de serveurs refusent les pages web : l'application Android les lit pour nous (FeedStream.java). */
-export const address = (feed) => (feeds[feed].startsWith(DIRECT) ? feeds[feed] : `/gps/${encodeURIComponent(feed)}`);
+export const address = (feed) => (feeds[feed].startsWith(DIRECT) ? feeds[feed] : `/gps/${feeds[feed].split('/').pop()}`);
 const HEAVY = 100e3; // octets : ces flux sont relus moins souvent, pour ménager le forfait
 const cache = new Map();
 async function load(feed) {

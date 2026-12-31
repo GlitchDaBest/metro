@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
-import { find, network, setNetworks } from '../www/networks.js';
+import { feedTitles, gpsFeeds, idfTable, routesToLines } from '../www/sync.js';
+import { addLines, find, linesOf, network, networkLine, setNetworks } from '../www/networks.js';
 import { inFrance, setPlace, time } from '../www/core.js';
 import { address, decodeFeed, setFeeds, shortId, split } from '../www/fleet.js';
 
@@ -77,7 +78,7 @@ test('course décrite sur la journée : seul le trajet en cours est gardé', () 
 });
 test('GPS : relais officiel lu directement, autres serveurs par l’application', () => {
   setFeeds({ 'fr-a': 'https://proxy.transport.data.gouv.fr/resource/a', 'fr-b--1': 'https://www.data.gouv.fr/api/1/datasets/r/1' });
-  assert.equal(address('fr-a'), 'https://proxy.transport.data.gouv.fr/resource/a'); assert.equal(address('fr-b--1'), '/gps/fr-b--1');
+  assert.equal(address('fr-a'), 'https://proxy.transport.data.gouv.fr/resource/a'); assert.equal(address('fr-b--1'), '/gps/1');
 });
 test('GPS : identifiants abrégés', () => assert.deepEqual(['64019{3_48}-Sept', 'ATOUMOD041:ServiceJourney:45:LOC', '46', '3-45'].map(shortId), ['64019', '45', undefined, undefined]));
 const directoryFile = JSON.parse(readFileSync(new URL('../www/networks.json', import.meta.url)));
@@ -99,3 +100,17 @@ test('heures : fuseau du lieu consulté', () => {
   assert.ok(inFrance({ lat: 14.6, lon: -61.07 }) && !inFrance({ lat: 40.4, lon: -3.7 }));
 });
 const paris2 = { lat: 48.86, lon: 2.35 };
+test('API : lignes et réseaux nouveaux ajoutés, doublons écartés', () => {
+  setNetworks({ dropped: { 'fr-a': ['7'] }, feeds: ['fr-a', 'fr-agregat'], nets: [['Kicéo', 'Bretagne', 'Vannes', 47.66, -2.76, [[0, '1', '1', 'Gare', 'bus', '', '', ['s1']]], '']] });
+  const reply = (feed, list) => ({ stops: [{ stopId: `${feed}_s`, parentId: `${feed}_p`, lat: 47.66, lon: -2.75 }], routes: list.map(([id, shortName, mode = 'BUS']) => ({ mode, segments: [{ from: 0, to: 0 }], transitRoutes: [{ id, shortName, longName: 'X' }] })) });
+  assert.deepEqual(addLines(routesToLines(reply('fr-a', [['1', '1'], ['7', '7'], ['9', '9'], ['z', '', 'HIGHSPEED_RAIL']]))).map((l) => l.id), ['fr-a_9']); assert.equal(linesOf('0').length, 2); assert.deepEqual(networkLine('fr-a_9').stops, ['fr-a_p']);
+  assert.equal(addLines(routesToLines(reply('fr-agregat', [['V1', '1']]))).length, 0); // même ligne, vue par un agrégat
+  assert.equal(addLines(routesToLines(reply('fr-neuf', [['1', '1'], ['2', '2'], ['3', '3']])), { 'fr-neuf': 'Réseau urbain Neuf' }).length, 3); assert.equal(find('neuf', { lat: 47, lon: -2 }).nets[0].name, 'Neuf');
+  assert.equal(addLines(routesToLines(reply('fr-copie', [['a', '1'], ['b', '9']]))).length, 0); assert.deepEqual(routesToLines({ routes: [{ mode: 'BUS' }] }), []);
+});
+test('API : catalogue GPS, adresses officielles seulement', () => {
+  const r = (url, features = ['vehicle_positions']) => ({ format: 'gtfs-rt', features, url }); const ok = 'https://www.data.gouv.fr/api/1/datasets/r/abc'; const src = (name, id) => ({ name, 'x-data-gov-fr-dataset-id': id });
+  const d = [{ id: '1', title: 'T1', resources: [r('https://pirate.fr/x'), r(ok)] }, { id: '2', title: 'T2', resources: [r('http://pirate.fr/x')] }];
+  assert.deepEqual(gpsFeeds(d, [src('a', '1'), src('b', '2')], { 'fr-a': 'https://www.data.gouv.fr/api/1/datasets/r/vieux', 'fr-c': 'c' }), { 'fr-a': ok, 'fr-c': 'c' });
+  assert.deepEqual(feedTitles(d, [src('a', '1')]), { 'fr-a': 'T1' }); assert.throws(() => idfTable([]));
+});

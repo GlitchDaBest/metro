@@ -128,7 +128,7 @@ public final class MainActivity extends Activity {
             Uri u = r.getUrl();
             if (!HOST.equals(u.getHost())) return null;
             String path = u.getPath() == null ? "" : u.getPath();
-            if (path.startsWith("/gps/")) return new WebResourceResponse("application/octet-stream", null, new FeedStream(getAssets(), path.substring(5)));
+            if (path.startsWith("/gps/")) return new WebResourceResponse("application/octet-stream", null, new FeedStream(path.substring(5)));
             try {
                 if (!path.startsWith("/www/") || path.contains("..")) throw new IOException(path);
                 String type = mime(path); boolean text = !type.startsWith("image/png") && !type.startsWith("font");

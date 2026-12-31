@@ -47,3 +47,7 @@ npm test                         # tests de l'interface
 ```
 
 Pour signer, placer `voie-libre.jks` et `keystore.properties` à la racine (jamais dans Git). Une mise à jour doit être signée avec la même clé que la version installée, sinon Android la refuse. Penser à augmenter `versionCode`.
+
+## Données à jour sans nouvelle version
+
+`www/sync.js` interroge directement les API publiques depuis le téléphone, une fois par semaine ou avec « Tout mettre à jour » (Favoris) : lignes d'Île-de-France (IDFM), réseaux avec GPS (transport.data.gouv.fr) et annuaire national (`www/networks.json` de ce dépôt, s'il est public). Les lignes nouvelles d'une ville sont demandées à Transitous à l'ouverture de son réseau. Horaires et perturbations sont toujours lus en direct.

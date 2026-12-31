@@ -12,9 +12,8 @@ const MODE = { SUBWAY: 'metro', TRAM: 'tram', BUS: 'bus', COACH: 'car', FUNICULA
 const QUERY = { metro: ['SUBWAY'], tram: ['TRAM'], bus: ['BUS'], car: ['COACH'], train: ['REGIONAL_RAIL', 'SUBURBAN', 'REGIONAL_FAST_RAIL', 'LONG_DISTANCE', 'HIGHSPEED_RAIL', 'NIGHT_RAIL'], boat: ['FERRY'], cable: ['FUNICULAR', 'AERIAL_LIFT'] };
 const RAIL = ['SUBWAY', 'TRAM', 'REGIONAL_RAIL', 'SUBURBAN', 'REGIONAL_FAST_RAIL'].join();
 
-let table = {};
-export async function loadLines() { table = await (await fetch('lines.json')).json(); }
-export const setLines = (t) => { table = t; };
+let table = {}; let byCode = null;
+export const setLines = (t) => { table = t; byCode = null; };
 const fromTable = (id) => { const l = Object.hasOwn(table, id) && table[id]; return l ? { id, code: l[0], mode: l[1], color: `#${l[2]}`, text: `#${l[3]}`, name: l[4] } : null; };
 export const lineById = (id) => fromTable(id) || networkLine(id);
 
@@ -215,7 +214,6 @@ async function vehicles({ min, max }) {
   }
   return [...out.values()].map((v) => ({ ...v, legs: v.legs.sort((a, b) => a.start - b.start) }));
 }
-let byCode = null;
 function mapLine(x, trip) {
   // Cette réponse n'a pas d'identifiant de ligne : mode + indice + couleur le retrouvent
   if (!byCode) { byCode = new Map(); for (const id of Object.keys(table)) { const l = fromTable(id); const k = `${l.code}|${l.color}`; byCode.set(k, byCode.has(k) ? null : l); } }

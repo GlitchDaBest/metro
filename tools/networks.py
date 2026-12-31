@@ -188,7 +188,12 @@ def pack(data, sources, datasets):
             lines.append([index[r[0]], r[1], r[2], r[3][:70], r[4], r[5] if re.fullmatch('[0-9a-f]{6}', r[5]) else '', r[6] if re.fullmatch('[0-9a-f]{6}', r[6]) else '', r[7]])
         out.append([n, reg, city, lat, lon, lines, ' '.join(sorted(w for w in words[n] if w and w.lower() != n.lower()))[:300]])
     out.sort(key=lambda n: n[0].lower())
-    return {'feeds': feeds, 'nets': out}
+    # Lignes écartées ci-dessus (doublons, sans numéro) : l'application ne doit pas les prendre pour des nouveautés
+    kept = {(l[0], l[1]) for n in out for l in n[5]}; dropped = {}
+    for f, d in data.items():
+        left = [l[0] for l in d.get('lines', []) if (index.get(f), l[0]) not in kept]
+        if left: dropped[f.replace('_', '-', 1)] = left
+    return {'built': int(time.time()), 'feeds': feeds, 'nets': out, 'dropped': dropped}
 
 
 if __name__ == '__main__':

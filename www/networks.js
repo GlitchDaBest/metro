@@ -1,16 +1,34 @@
-/* Annuaire des réseaux français et de leurs lignes (networks.json, construit par tools/networks.py). */
+/* Annuaire des réseaux français et de leurs lignes (networks.json, construit par tools/networks.py et complété par sync.js). */
 import { dist } from './core.js';
-const ids = new Map(); const lists = new Map(); let nets = [];
+const ids = new Map(); const lists = new Map(); let nets = []; let feedNames = new Set(); let dropped = new Set();
 export const plainText = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-export async function loadNetworks() { setNetworks(await (await fetch('networks.json')).json()); }
-export function setNetworks({ feeds, nets: raw }) {
-  ids.clear(); lists.clear();
+export function setNetworks({ feeds, nets: raw, dropped: out = {} }) {
+  ids.clear(); lists.clear(); feedNames = new Set([...feeds, ...Object.keys(out)]); dropped = new Set(Object.entries(out).flatMap(([f, list]) => list.map((id) => `${f}_${id}`)));
   nets = raw.map(([name, region, city, lat, lon, rows, words], i) => {
     const net = { id: String(i), name, region, city, lat, lon, count: rows.length, key: plainText(`${name} ${city} ${region} ${words}`), modes: [...new Set(rows.map((r) => r[4]))] };
-    const lines = rows.map(([f, route, code, long, mode, color, text, stops]) => ({ id: `${feeds[f]}_${route}`, code, name: long, mode, color: `#${color || '4b5563'}`, text: `#${text || 'ffffff'}`, stops: stops.map((s) => (s[0] === '@' ? s : `${feeds[f]}_${s}`)), net }));
+    const lines = rows.map(([f, route, code, long, mode, color, text, stops]) => ({ id: `${feeds[f]}_${route}`, code, name: long, mode, color: `#${/^[0-9a-f]{6}$/.test(color) ? color : '4b5563'}`, text: `#${/^[0-9a-f]{6}$/.test(text) ? text : 'ffffff'}`, stops: stops.map((s) => (s[0] === '@' ? s : `${feeds[f]}_${s}`)), net }));
     for (const l of lines) ids.set(l.id, l); lists.set(net.id, lines); return net;
   });
+}
+const tidy = (t) => { const x = t.replace(/^Réseaux? (?:(?:urbains?|interurbains?|scolaires?|saisonniers?|et)\s+)*/i, ''); return x[0].toUpperCase() + x.slice(1); };
+/** Ajoute à l'annuaire des lignes vues dans l'API. Celles déjà connues, même par une autre source, sont écartées. */
+export function addLines(found, titles = {}) {
+  const added = []; const groups = new Map(); for (const l of found) if (!ids.has(l.id) && !dropped.has(l.id)) (groups.get(l.feed) || groups.set(l.feed, []).get(l.feed)).push(l);
+  const key = (l) => `${plainText(l.code)}|${l.mode === 'car' ? 'bus' : l.mode}`;
+  for (const [feed, list] of groups) {
+    const near = nets.filter((n) => dist(n, list[0]) < 40e3); const owners = nets.filter((n) => lists.get(n.id).some((l) => l.id.startsWith(`${feed}_`))); const owner = owners.find((n) => near.includes(n)) || (owners.length === 1 ? owners[0] : null);
+    const codes = new Set((feedNames.has(feed) ? [...near, ...owners] : near.filter((n) => { const k = new Set(lists.get(n.id).map(key)); return list.filter((l) => k.has(key(l))).length > list.length * 0.6; })).flatMap((n) => lists.get(n.id).map(key)));
+    const fresh = list.filter((l) => l.stops.length && !codes.has(key(l))); if (!fresh.length) continue;
+    let net = owner;
+    if (!net) {
+      const name = tidy(titles[feed] || feed.replace(/^fr-/, '').replace(/-+/g, ' ')); const from = near.sort((a, b) => dist(a, list[0]) - dist(b, list[0]))[0];
+      net = nets.find((n) => n.id === `+${feed}`) || { id: `+${feed}`, name, region: from?.region || '', city: from?.city || '', lat: fresh[0].lat, lon: fresh[0].lon, count: 0, key: plainText(`${name} ${from?.city || ''} ${from?.region || ''}`), modes: [] };
+      if (!nets.includes(net)) { nets.push(net); lists.set(net.id, []); }
+    }
+    for (const l of fresh) { const line = { id: l.id, code: l.code, name: l.name, mode: l.mode, color: '#4b5563', text: '#ffffff', stops: l.stops, net }; ids.set(l.id, line); lists.get(net.id).push(line); net.count++; added.push(l); }
+  }
+  return added;
 }
 export const networkLine = (id) => ids.get(id) || null;
 export const network = (id) => nets.find((n) => n.id === id) || null;
