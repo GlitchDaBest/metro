@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setGeolocationEnabled(true);
         s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100);
-        s.setUserAgentString("VoieLibre-Android/1.0"); // Transitous exige que l'application s'identifie
+        s.setUserAgentString("VoieLibre-Android/" + version()); // Transitous exige que l'application s'identifie
         web.addJavascriptInterface(new Bridge(), "VLNative");
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new WebChromeClient() {
@@ -102,6 +102,10 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+
+    private String version() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (PackageManager.NameNotFoundException e) { return "1"; }
+    }
 
     private static String mime(String path) {
         switch (path.substring(path.lastIndexOf('.') + 1)) {

@@ -1,6 +1,6 @@
 # Voie Libre
 
-Le « Waze » des transports en commun franciliens, en application Android : métro, RER, trains, trams, bus et cars.
+Le « Waze » des transports en commun, en application Android : métro, RER, trains, trams, bus et cars. Pensée pour l'Île-de-France, utilisable dans toute la France.
 Aucun serveur, aucune clé, aucun compte : l'application interroge directement des API publiques.
 
 ## Installer
@@ -12,7 +12,8 @@ Copier l'APK sur le téléphone, l'ouvrir, puis accepter l'installation depuis c
 | Donnée | Source publique |
 | --- | --- |
 | Passages, retards, suppressions, voies, info trafic, itinéraires, recherche | [Transitous](https://transitous.org/sources), qui intègre le temps réel d'Île-de-France Mobilités |
-| Position des véhicules | **Estimée** le long du tracé d'après les heures en temps réel, ce n'est pas un GPS. Atténuée quand l'horaire est théorique |
+| Position des véhicules à point vert | **GPS réel** pour les réseaux de `www/gps.json`, via le relais officiel [transport.data.gouv.fr](https://transport.data.gouv.fr) |
+| Position des autres véhicules, dont toute l'Île-de-France | **Estimée** le long du tracé d'après les heures en temps réel, ce n'est pas un GPS. Atténuée quand l'horaire est théorique |
 | Signalements entre voyageurs | Canal public [ntfy.sh](https://ntfy.sh), conservés 12 h au plus |
 | Lignes (couleurs, types) | Open data Île-de-France Mobilités, embarqué dans `www/lines.json` |
 | Fond de carte | IGN Géoplateforme |
@@ -27,7 +28,7 @@ Les contrôleurs ne peuvent pas être signalés : diffuser leur présence est pu
 
 - `www/` : l'interface (HTML, CSS, JavaScript sans dépendance à compiler). `data.js` parle à Transitous, `reports.js` gère les signalements, `guide.js` le guidage.
 - `app/` : l'application Android. `MainActivity` affiche l'interface embarquée, `RideService` prévient avant l'arrêt de descente même écran éteint.
-- `tools/lines.mjs` : met à jour `www/lines.json`.
+- `tools/lines.mjs` : met à jour `www/lines.json`. `tools/gps.mjs` : met à jour la liste des réseaux avec GPS.
 
 ## Compiler
 

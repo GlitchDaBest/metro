@@ -1,6 +1,6 @@
 {
   "name": "voie-libre",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Voie Libre : interface embarquée dans l'application Android (dossier www)",
   "private": true,
   "type": "module",

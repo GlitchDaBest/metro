@@ -1,6 +1,7 @@
 /* global L */
 import { $, dot, esc, gps, lineName, time } from './core.js';
-import { api } from './data.js';
+import { alongPath, api } from './data.js';
+import { fixes, MAX_AGE } from './fleet.js';
 
 export const CHATELET = { lat: 48.8587, lon: 2.3474 };
 export const map = L.map('map', { preferCanvas: true, zoomControl: false, center: [CHATELET.lat, CHATELET.lon], zoom: 14, minZoom: 8, maxZoom: 18 });
@@ -46,24 +47,22 @@ export function drawReports(reports, onTap) {
 }
 
 /* Véhicules : l'API donne les tronçons en cours et leurs heures, on anime ici seconde par seconde. */
-let mode = { line: null, run: null }; const vehicles = new Map(); let generation = 0; let lastFetch = 0; let info = () => {};
+let mode = { line: null, run: null }; const vehicles = new Map(); let generation = 0; let lastFetch = 0; let info = () => {}; let last = {};
 const MIN_ZOOM = 14; let onOpen = () => {};
 export const onVehicle = (f) => { onOpen = f; };
 /** line : n'afficher que cette ligne. run : course suivie, visible à tous les zooms. filter : modes choisis. */
 export function track({ line = null, run = null, lines = null, filter = null, status = () => {} } = {}) {
-  mode = { line, run, lines, filter }; info = status; generation++;
+  mode = { line, run, lines, filter }; last = {}; info = (x) => { last = x; const g = [...vehicles.values()].filter((v) => fresh(v)); status({ ...x, gps: g.length, followed: g.find((v) => v.followed)?.fix.seen || null }); }; generation++;
   for (const v of vehicles.values()) v.marker.remove(); vehicles.clear();
   if (run && !run.cancelled) put({ id: run.id, line: run.line, destination: run.destination, realtime: run.realtime, legs: legsOf(run), followed: true });
   refresh();
 }
 /** Découpe le tracé d'une course entre ses arrêts. */
 export function legsOf(run) {
-  const legs = []; let from = 0; const s = run.stops;
+  const legs = []; const s = run.stops; const at = alongPath(run.path, s);
   for (let i = 1; i < s.length; i++) {
-    let best = from; let d = Infinity; // le point du tracé le plus proche de l'arrêt, sans revenir en arrière
-    for (let k = from; k < run.path.length; k++) { const x = Math.hypot(run.path[k][0] - s[i].lat, (run.path[k][1] - s[i].lon) * 0.66); if (x < d) { d = x; best = k; } else if (d < 0.0008 && x > d + 0.01) break; }
-    const path = best > from ? run.path.slice(from, best + 1) : [[s[i - 1].lat, s[i - 1].lon], [s[i].lat, s[i].lon]];
-    legs.push({ start: s[i - 1].dep ?? s[i - 1].at, end: s[i].arr ?? s[i].at, path, from: s[i - 1].name, to: s[i].name, delay: Math.round((s[i].at - (s[i].aimed ?? s[i].at)) / 60e3) }); from = best;
+    const path = at[i] > at[i - 1] ? run.path.slice(at[i - 1], at[i] + 1) : [[s[i - 1].lat, s[i - 1].lon], [s[i].lat, s[i].lon]];
+    legs.push({ start: s[i - 1].dep ?? s[i - 1].at, end: s[i].arr ?? s[i].at, path, from: s[i - 1].name, to: s[i].name, delay: Math.round((s[i].at - (s[i].aimed ?? s[i].at)) / 60e3) });
   }
   return legs.filter((l) => l.start && l.end);
 }
@@ -78,15 +77,27 @@ function put(v) {
 export async function refresh() {
   if (document.hidden) return;
   lastFetch = Date.now(); const gen = generation;
-  if (map.getZoom() < MIN_ZOOM) { for (const [k, v] of vehicles) if (!v.followed) { v.marker.remove(); vehicles.delete(k); } info({ zoom: true, count: vehicles.size }); return; }
+  if (map.getZoom() < MIN_ZOOM) { for (const [k, v] of vehicles) if (!v.followed) { v.marker.remove(); vehicles.delete(k); } info({ zoom: true, count: vehicles.size }); locate(); return; }
   const b = map.getBounds().pad(0.1); let list;
   try { list = await api('vehicles', { min: `${b.getSouth().toFixed(4)},${b.getWest().toFixed(4)}`, max: `${b.getNorth().toFixed(4)},${b.getEast().toFixed(4)}` }); } catch (e) { info({ error: e.message, count: vehicles.size }); return; }
   if (gen !== generation) return;
   const keep = new Set(); for (const v of list) if (wanted(v) && !(mode.run?.id === v.id)) { put(v); keep.add(v.id); }
   for (const [k, v] of vehicles) if (!v.followed && !keep.has(k)) { v.marker.remove(); vehicles.delete(k); }
-  info({ count: vehicles.size });
+  info({ count: vehicles.size }); locate();
+}
+/* GPS réel, quand le réseau le publie : il remplace l'estimation tant qu'il est récent. */
+const GLIDE = 6e3; const fresh = (v, now = Date.now()) => v.fix && now - v.fix.seen < MAX_AGE;
+async function locate() {
+  const gen = generation; const found = await fixes(vehicles.keys()); if (gen !== generation || !found.size) return;
+  for (const [id, f] of found) { const v = vehicles.get(id); if (v && v.fix?.seen !== f.seen) { v.from = position(v)?.at || f.at; v.moved = Date.now(); v.fix = f; } }
+  info(last);
 }
 function position(v, now = Date.now()) {
+  const p = estimate(v, now); if (!fresh(v, now)) return p;
+  const k = Math.min(1, (now - v.moved) / GLIDE); const f = v.from; const g = v.fix.at;
+  return { at: [f[0] + (g[0] - f[0]) * k, f[1] + (g[1] - f[1]) * k], leg: p?.leg || v.legs.find((l) => l.end >= now) || v.legs.at(-1), gps: true };
+}
+function estimate(v, now) {
   const l = v.legs; if (!l.length || now < l[0].start - 60e3 || now > l.at(-1).end + 60e3) return null;
   const leg = l.find((x) => now <= x.end) || l.at(-1); const t = leg.end > leg.start ? Math.min(1, Math.max(0, (now - leg.start) / (leg.end - leg.start))) : 1;
   const p = leg.path; if (p.length < 2) return p[0] ? { at: p[0], leg } : null;
@@ -95,8 +106,8 @@ function position(v, now = Date.now()) {
   const k = leg.len[i] ? Math.min(1, d / leg.len[i]) : 1;
   return { at: [p[i][0] + (p[i + 1][0] - p[i][0]) * k, p[i][1] + (p[i + 1][1] - p[i][1]) * k], leg };
 }
-const describe = (v, { leg }) => `<b>${esc(lineName(v.line))}${v.destination ? ` vers ${esc(v.destination)}` : ''}</b><br>${Date.now() < leg.start ? `À quai : ${esc(leg.from)}` : `Prochain arrêt : ${esc(leg.to)} (${time(leg.end)})`}${leg.delay > 1 ? `<br>Retard : ${leg.delay} min` : ''}<br><small>${v.realtime ? 'Position estimée d’après les heures en temps réel' : 'Position théorique, pas de temps réel'}</small>${v.followed ? '' : '<br><button class="link">Suivre</button>'}`;
-setInterval(() => { if (document.hidden) return; for (const [k, v] of vehicles) { const p = position(v); if (p) v.marker.setLatLng(p.at); else { v.marker.remove(); vehicles.delete(k); } } }, 1000);
-setInterval(() => { if (Date.now() - lastFetch > 44e3) refresh(); }, 15e3);
+const describe = (v, { leg, gps: real }) => `<b>${esc(lineName(v.line))}${v.destination ? ` vers ${esc(v.destination)}` : ''}</b><br>${Date.now() < leg.start ? `À quai : ${esc(leg.from)}` : `Prochain arrêt : ${esc(leg.to)} (${time(leg.end)})`}${leg.delay > 1 ? `<br>Retard : ${leg.delay} min` : ''}<br><small>${real ? `Position GPS reçue il y a ${Math.max(0, Math.round((Date.now() - v.fix.seen) / 1000))} s` : v.realtime ? 'Position estimée d’après les heures en temps réel' : 'Position théorique, pas de temps réel'}</small>${v.followed ? '' : '<br><button class="link">Suivre</button>'}`;
+setInterval(() => { if (document.hidden) return; for (const [k, v] of vehicles) { const p = position(v); if (p) { v.marker.setLatLng(p.at); v.marker.getElement()?.classList.toggle('gps', !!p.gps); } else { v.marker.remove(); vehicles.delete(k); } } }, 1000);
+setInterval(() => { if (document.hidden) return; if (Date.now() - lastFetch > 44e3) refresh(); else locate(); }, 15e3);
 let settle; map.on('moveend', () => { clearTimeout(settle); settle = setTimeout(refresh, 700); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastFetch > 20e3) refresh(); });

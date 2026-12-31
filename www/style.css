@@ -168,6 +168,10 @@ dialog::backdrop{background:#0a143680}
 .leaflet-marker-icon.veh.real{box-shadow:0 0 0 5px #ffb81c99,0 1px 5px #0007}
 .far .leaflet-marker-icon.veh{width:14px!important;height:14px!important;margin:-7px 0 0 -7px!important;font-size:0}
 .leaflet-marker-icon.veh.plan{opacity:.55}
+.leaflet-marker-icon.veh.gps{opacity:1}
+.leaflet-marker-icon.veh.gps::after,.gpsdot::before{content:"";width:9px;height:9px;border-radius:50%;background:#12a150;border:2px solid #fff;box-shadow:0 0 2px #0008}
+.leaflet-marker-icon.veh.gps::after{position:absolute;top:-6px;right:-6px}
+.gpsdot::before{display:inline-block;margin-right:6px;vertical-align:-1px}
 .link{color:#1f47b8;font-weight:750;padding:8px 0 2px}
 .leaflet-marker-icon.stopm{background:#fff;border:3px solid #101730;border-radius:50%}
 .leaflet-marker-icon.rep{border:2px solid #fff;box-shadow:0 1px 5px #0007}

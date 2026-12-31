@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { annotate, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, searchLines, setLines, severityOf } from '../www/data.js';
+import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
+import { decodeFeed, setFeeds, split } from '../www/fleet.js';
 
 setLines(JSON.parse(readFileSync(new URL('../www/lines.json', import.meta.url))));
 const NET = 'fr-reseau-urbain-et-interurbain-dile-de-france-mobilites_';
@@ -45,4 +46,30 @@ test('signalements : votes, retrait, expiration, contenu hostile ignoré', () =>
   assert.equal(fold(bad.map((body) => ({ at: now, body })), lineById, now).length, 0);
   const [r] = fold([ev({ id: ID, who: A, type: 'crowd', stop: { id: 's', name: '<img src=x>Odéon' }, lat: 999, lon: 0 })], lineById, now);
   assert.ok(!/[<>]/.test(r.stop.name)); assert.equal(r.lat, null);
+});
+
+/* Encodeur minimal, pour fabriquer un message GTFS-RT */
+const vi = (n) => { const o = []; while (n > 127) { o.push((n % 128) | 128); n = Math.floor(n / 128); } return [...o, n]; };
+const len = (f, b) => [...vi(f * 8 + 2), ...vi(b.length), ...b]; const num = (f, n) => [...vi(f * 8), ...vi(n)];
+const flt = (f, x) => [...vi(f * 8 + 5), ...new Uint8Array(new Float32Array([x]).buffer)]; const txt = (f, s) => len(f, [...new TextEncoder().encode(s)]);
+const vehicle = (trip, lat, lon, time) => len(2, [...txt(1, 'e'), ...len(4, [...len(1, txt(1, trip)), ...len(2, [...flt(1, lat), ...flt(2, lon)]), ...(time ? num(5, time) : [])])]);
+
+test('GPS : lecture du flux, positions périmées ou absurdes écartées', () => {
+  const now = 1_798_736_600_000; const s = now / 1000;
+  const feed = new Uint8Array([...len(1, [...txt(1, '2.0'), ...num(3, s - 10)]), ...vehicle('a', 47.5, -2.75, s - 20), ...vehicle('vieux', 47.5, -2.75, s - 900), ...vehicle('nul', 0, 0, s), ...vehicle('sansheure', 49.5, 6.25)]);
+  const m = decodeFeed(feed, now);
+  assert.deepEqual([...m.keys()], ['a', 'sansheure']); assert.deepEqual(m.get('a'), { at: [47.5, -2.75], seen: now - 20e3 }); assert.equal(m.get('sansheure').seen, now - 10e3);
+  assert.throws(() => decodeFeed(feed.subarray(0, 40), now)); assert.throws(() => decodeFeed(new TextEncoder().encode('<html>erreur</html>'), now));
+});
+test('GPS : une course n’est rattachée qu’à son propre réseau', () => {
+  setFeeds({ 'fr-kiceo': 'x', 'fr-kiceo-bis': 'y' });
+  assert.deepEqual(split('20261231_17:40_fr-kiceo_2-30_1'), ['fr-kiceo', '2-30_1']); assert.deepEqual(split('20261231_17:40_fr-kiceo-bis_46'), ['fr-kiceo-bis', '46']);
+  assert.equal(split(`20261231_17:40_${NET}IDFM:46`), null);
+});
+test('course décrite sur la journée : seul le trajet en cours est gardé', () => {
+  const now = 1e12; const stops = []; const path = [];
+  for (let i = 0; i <= 100; i++) { const k = i % 20 < 10 ? i % 20 : 20 - (i % 20); const at = now + (i - 55) * 60e3; stops.push({ name: `s${i}`, lat: 48 + k * 0.02, lon: 2, arr: at, dep: at + (i % 10 ? 0 : 200e3), at }); path.push([48 + k * 0.02, 2]); }
+  const r = currentPart({ stops, path, destination: 'fin' }, now);
+  assert.deepEqual([r.stops[0].name, r.stops.at(-1).name, r.destination, r.path.length], ['s50', 's60', 's60', 11]);
+  const short = { stops: stops.slice(0, 30), path }; assert.equal(currentPart(short, now), short);
 });

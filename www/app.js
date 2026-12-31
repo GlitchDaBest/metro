@@ -1,5 +1,6 @@
 import { $, ago, alertTitle, badge, buzz, dist, dot, esc, gps, icon, lineName, meters, mins, MODES, native, notify, startGps, store, tickWaits, time, toast, waitHtml } from './core.js';
-import { api, lineById, loadLines } from './data.js';
+import { api, forgetAlerts, inFrance, lineById, loadLines, nearParis } from './data.js';
+import { loadFeeds } from './fleet.js';
 import { connect, publish, REPORT_TYPES, vote } from './reports.js';
 import { CHATELET, drawLines, drawReports, drawStops, fit, focus, map, onVehicle, track } from './map.js';
 import { guide, guideAct, resumeGuide, startGuide } from './guide.js';
@@ -90,18 +91,19 @@ const reportsHtml = (filter, title = 'Signalé par les voyageurs') => { const l 
 /* ---------- Écrans ---------- */
 const VIEWS = {
   async around(_, live) {
+    let count = 0; const showGps = () => { const el = $('#gpsinfo'); if (el && live()) { el.hidden = !count; el.textContent = `${count} véhicule${count > 1 ? 's' : ''} en GPS direct sur la carte`; } };
     setSheet(1); drawLines([]);
     const load = async (first) => {
       const p = here(); let stops;
-      if (first) { view.innerHTML = chips() + skeleton(5); focus(p); track({ filter: state.modes }); }
+      if (first) { view.innerHTML = chips() + skeleton(5); focus(p); track({ filter: state.modes, status: (x) => { count = x.gps; showGps(); } }); }
       try { stops = await api('nearby', { lat: p.lat, lon: p.lon }); } catch (e) { if (live() && first) view.innerHTML = failure(e.message); return; }
       if (!live()) return;
       state.nearby = stops;
       const shown = stops.map((s) => [s, depRows(s.departures, s.id, 8)]).filter(([, rows]) => rows).slice(0, 12);
       drawStops(shown.map(([s]) => s), (s) => go('stop', { id: s.id }));
-      view.innerHTML = chips() + (shown.map(([s, rows]) => `<section><button class="stophead" data-act="stop" data-id="${esc(s.id)}"><span class="clip">${esc(s.name)}</span><span class="soft">${meters(s.distance)}</span></button>${rows}</section>`).join('')
+      view.innerHTML = `${chips()}<p class="soft gpsdot" id="gpsinfo" hidden></p>` + (shown.map(([s, rows]) => `<section><button class="stophead" data-act="stop" data-id="${esc(s.id)}"><span class="clip">${esc(s.name)}</span><span class="soft">${meters(s.distance)}</span></button>${rows}</section>`).join('')
         || `<p class="empty">Aucun passage ${state.modes.size ? 'de ce type ' : ''}prévu près d’ici.${state.modes.size ? '' : ' Cherchez une adresse ou un arrêt en haut de l’écran.'}</p>`);
-      tickWaits();
+      tickWaits(); showGps();
     };
     await load(true); if (live()) every(30e3, live, () => load(false));
   },
@@ -137,7 +139,7 @@ const VIEWS = {
       const late = run && next >= 0 ? Math.round((run.stops[next].at - (run.stops[next].aimed ?? run.stops[next].at)) / 60e3) : 0;
       view.innerHTML = `${heading(`<div class="badges" style="margin-bottom:6px">${badge(l)}</div><h1>${run ? `Vers ${esc(run.destination)}` : esc(lineName(l))}</h1>`, starBtn('line', favs.lines.some((x) => x.id === l.id)))}
         <p><b>${where}</b>${late > 1 ? ` <span class="late">retard ${late} min</span>` : ''}</p>
-        <p class="soft">${run ? `${run.realtime ? 'Position estimée d’après les heures en temps réel' : 'Horaires théoriques, pas de temps réel pour ce passage'}${around?.error ? `. ${esc(around.error)}` : around?.zoom ? '. Zoomez sur la carte pour voir les autres véhicules' : ''}` : ''}</p>
+        <p class="soft">${run ? `${around?.followed && now - around.followed < 180e3 ? '<span class="gpsdot"></span>Position GPS en direct' : run.realtime ? 'Position estimée d’après les heures en temps réel' : 'Horaires théoriques, pas de temps réel pour ce passage'}${around?.error ? `. ${esc(around.error)}` : around?.zoom ? '. Zoomez sur la carte pour voir les autres véhicules' : ''}` : ''}</p>
         <div class="btns"><button class="btn alt" data-act="report">Signaler un problème</button></div>
         <p class="${lineState(l.id)[0]}"><b>${lineState(l.id)[1]}</b></p>
         ${alertsFor(l.id).map((d) => disruptionHtml(d)).join('')}${reportsHtml((x) => x.line?.id === l.id)}
@@ -214,7 +216,7 @@ const VIEWS = {
       const block = (sev, title) => { const l = list.filter((d) => (d.stopsOnly ? 'stops' : d.severity) === sev); return l.length ? `<h2>${title} (${l.length})</h2>${l.slice(0, 60).map((d) => disruptionHtml(d)).join('')}` : ''; };
       view.innerHTML = `<h1 style="margin-bottom:12px">Trafic</h1>${chips()}${reportsHtml((r) => !state.modes.size || state.modes.has(r.line?.mode), 'Les voyageurs signalent')}
         ${state.disruptionsError ? failure(state.disruptionsError) : block('blocking', 'Interruptions') + block('delay', 'Perturbations') + block('stops', 'Arrêts et ascenseurs') + block('info', 'À savoir') || `<p class="empty">${loadDisruptions.swept ? 'Aucune perturbation en cours sur ces modes.' : 'Recherche des perturbations…'}</p>`}
-        <p class="soft" style="margin-top:16px">Métro, RER, trains et trams, plus les bus et cars des arrêts que vous avez consultés.</p>`;
+        <p class="soft" style="margin-top:16px">${state.home && !nearParis(state.home) ? 'Lignes autour de vous et des arrêts que vous avez consultés.' : 'Métro, RER, trains et trams, plus les bus et cars des arrêts que vous avez consultés.'}</p>`;
       for (const s of view.querySelectorAll('summary')) if (open.has(s.textContent)) s.parentElement.open = true;
     };
     current.redraw = draw; draw(); loadDisruptions(true);
@@ -226,7 +228,7 @@ const VIEWS = {
     view.innerHTML = `<h1 style="margin-bottom:8px">Favoris</h1>${place('home', 'Domicile')}${place('work', 'Travail')}
       <h2>Lignes</h2>${favs.lines.map((l) => `<button class="row" data-act="line" data-id="${esc(l.id)}" data-stop="${esc(l.stop || '')}">${badge(l)}<span class="grow"><strong>${esc(lineName(l))}</strong><span class="${lineState(l.id)[0]}">${esc(worst(l.id)?.title || lineState(l.id)[1])}</span></span></button>`).join('') || '<p class="soft">Ouvrez une ligne et touchez l’étoile pour être alerté de ses perturbations.</p>'}
       <h2>Arrêts</h2>${favs.stops.map((s) => `<button class="row" data-act="stop" data-id="${esc(s.id)}"><span class="grow"><strong>${esc(s.name)}</strong></span></button>`).join('') || '<p class="soft">Ouvrez un arrêt et touchez l’étoile pour le retrouver ici.</p>'}
-      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>`;
+      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>`;
     current.redraw = () => VIEWS.favs(_, live);
   },
 };
@@ -307,7 +309,7 @@ function setReports(list) {
 /* ---------- Info trafic, avec alerte sur les lignes favorites ---------- */
 async function loadDisruptions(all = false) {
   try {
-    const list = await api('disruptions', { all }); const fav = new Set(favs.lines.map((l) => l.id)); const seen = new Set(store.get('seen', [])); const first = !loadDisruptions.done;
+    const list = await api('disruptions', { all, at: state.home }); const fav = new Set(favs.lines.map((l) => l.id)); const seen = new Set(store.get('seen', [])); const first = !loadDisruptions.done;
     state.disruptions = list; state.disruptionsError = null; loadDisruptions.done = true; if (all) loadDisruptions.swept = true;
     const news = list.filter((d) => d.severity !== 'info' && !d.stopsOnly && !seen.has(d.id) && d.lines.some((l) => fav.has(l.id)));
     if (news.length) { const l = news[0].lines.find((x) => fav.has(x.id)); if (!first) toast(alertTitle({ line: l, title: news[0].title })); notify(`${lineName(l)} perturbé`, news[0].title); }
@@ -330,7 +332,7 @@ const ACT = {
   search: (d) => go('search', { pick: d.pick || 'any' }), pick: (d) => pick(current.items[d.i]),
   stop: (d) => go('stop', { id: d.id }), line: (d) => go('line', { id: d.id, trip: d.trip || undefined, stop: d.stop || undefined }), 
   mode: (d) => { toggle(state.modes, d.k); if (current.redraw && current.name === 'traffic') current.redraw(); else show(current.name, current.params); },
-  locate: () => { startGps(); if (gps.pos) { const p = usable(gps.pos); if (!p) { toast('Vous êtes hors d’Île-de-France : la carte reste sur Paris.'); return; } state.home = p; focus(p); if (current.name === 'around') show('around', {}); } else toast(gps.error === 'denied' ? 'Autorisez la localisation dans les réglages du téléphone.' : 'Recherche de votre position…'); },
+  locate: () => { startGps(); if (gps.pos) { const p = usable(gps.pos); if (!p) { toast('Vous êtes hors de France : la carte reste sur Paris.'); return; } state.home = p; focus(p); if (current.name === 'around') show('around', {}); } else toast(gps.error === 'denied' ? 'Autorisez la localisation dans les réglages du téléphone.' : 'Recherche de votre position…'); },
   report: openReport, closedlg: () => $('#dialog').close(), sendreport: (d) => sendReport(d.k),
   vote: async (d) => { try { await vote(d.id, d.yes === '1'); toast('Merci, c’est noté.'); if (current.name === 'stop') show('stop', current.params); } catch (e) { toast(e.message); } if ($('#dialog').open) $('#dialog').close(); },
   fav: (d) => { const it = d.kind === 'stop' ? current.stop : current.line; const key = `${d.kind}s`; const i = favs[key].findIndex((x) => x.id === it.id); if (i < 0) favs[key].push(d.kind === 'stop' ? { id: it.id, name: it.name, lat: it.lat, lon: it.lon } : it); else favs[key].splice(i, 1); saveFavs(); const b = view.querySelector('[data-act=fav]'); b.outerHTML = starBtn(d.kind, i < 0); toast(i < 0 ? 'Ajouté aux favoris.' : 'Retiré des favoris.'); },
@@ -354,11 +356,13 @@ document.addEventListener('click', (e) => {
 guide.hooks.change = () => { if (guide.active) drawJourney({ sections: guide.active.j.sections.slice(guide.active.i) }); if (!guide.active && current?.name === 'journey') show('journey', current.params); else setSheet(snap); };
 
 /* ---------- Démarrage ---------- */
-const usable = (p) => (dist(p, CHATELET) < 100e3 ? { lat: p.lat, lon: p.lon } : null);
+const usable = (p) => (inFrance(p) ? { lat: p.lat, lon: p.lon } : null);
 gps.listeners.add((p) => {
   const ok = p && usable(p); const first = ok && !state.home;
   // On ne recharge « Autour » qu'après un vrai déplacement
-  if (ok && (first || dist(state.home, ok) > 150)) { state.home = ok; if (current?.name === 'around' && !guide.active) show('around', {}); }
+  if (ok && (first || dist(state.home, ok) > 150)) {
+    if (dist(here(), ok) > 100e3) { forgetAlerts(); state.disruptions = []; loadDisruptions.swept = false; }
+    state.home = ok; store.set('home', ok); if (current?.name === 'around' && !guide.active) show('around', {}); }
   notices();
 });
 setInterval(tickWaits, 5000);
@@ -366,8 +370,11 @@ setInterval(tickWaits, 5000);
 window.vlBack = () => { if ($('#dialog').open) { $('#dialog').close(); return true; } if (history.state?.depth) { history.back(); return true; } return false; };
 setInterval(() => { if (!document.hidden) loadDisruptions(current?.name === 'traffic'); }, 300e3);
 history.replaceState({ name: 'around', params: {}, depth: 0 }, '');
-await loadLines().catch(() => toast('Référentiel des lignes illisible : couleurs approximatives.'));
-show('around', {}); startGps(); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
+await Promise.all([loadLines().catch(() => toast('Référentiel des lignes illisible : couleurs approximatives.')), loadFeeds().catch(() => {})]);
+// On rouvre là où on était, sinon on laisse au GPS le temps de répondre avant de se rabattre sur Paris
+state.home = store.get('home', null); startGps();
+if (!state.home) await Promise.race([new Promise((r) => { gps.listeners.add(r); }), new Promise((r) => { setTimeout(r, 2500); })]);
+show('around', {}); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
 connect(lineById, setReports);
 setTimeout(loadDisruptions, 4000);
 map.invalidateSize();
