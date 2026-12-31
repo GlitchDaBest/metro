@@ -4,21 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Voie Libre</title>
-<meta name="description" content="Métro, RER, bus et cars d’Île-de-France en temps réel, avec les signalements des voyageurs.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https://data.geopf.fr; style-src 'self' 'unsafe-inline'; connect-src 'self' https://transport.data.gouv.fr https://raw.githubusercontent.com https://proxy.transport.data.gouv.fr https://api.transitous.org https://ntfy.sh https://data.iledefrance-mobilites.fr; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Métros, trains, trams, bus et cars de toute la France en temps réel, avec les signalements des voyageurs.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://data.geopf.fr; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://data.geopf.fr https://transport.data.gouv.fr https://raw.githubusercontent.com https://proxy.transport.data.gouv.fr https://api.transitous.org https://ntfy.sh https://data.iledefrance-mobilites.fr; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="map" aria-label="Carte"></div>
 <header id="top">
   <button id="searchbar" data-act="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 5 5"/></svg><span>Où va-t-on ?</span></button>
+  <div id="quick" hidden></div>
   <div id="notices" role="status"></div>
 </header>
 <section id="guide" hidden aria-live="polite"></section>
 <div id="floats">
-  <button id="locate" data-act="locate" aria-label="Me localiser"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+  <button id="compass" class="round" aria-label="Remettre le nord en haut" hidden><svg viewBox="0 0 24 24"><path d="M12 3 8 12h8z" fill="#e0342b" stroke="none"/><path d="M12 21 8 12h8z" fill="#8d97b3" stroke="none"/></svg></button>
+  <button id="layers" class="round" data-act="layers" aria-label="Apparence de la carte"><svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12.500 9 5 9-5M3 17l9 5 9-5" transform="translate(0 -1)"/></svg></button>
+  <button id="locate" class="round" data-act="locate" aria-label="Me localiser"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
   <button id="report" data-act="report"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l8 5V5L7 10zM18.5 9a4 4 0 0 1 0 6"/></svg>Signaler</button>
 </div>
 <main id="sheet">
@@ -35,7 +38,7 @@
 <dialog id="dialog"></dialog>
 <div id="toast" role="alert"></div>
 <noscript>Voie Libre a besoin de JavaScript.</noscript>
-<script src="vendor/leaflet.js"></script>
+<script src="vendor/maplibre-gl-csp.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

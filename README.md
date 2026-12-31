@@ -51,3 +51,7 @@ Pour signer, placer `voie-libre.jks` et `keystore.properties` à la racine (jama
 ## Données à jour sans nouvelle version
 
 `www/sync.js` interroge directement les API publiques depuis le téléphone, une fois par semaine ou avec « Tout mettre à jour » (Favoris) : lignes d'Île-de-France (IDFM), réseaux avec GPS (transport.data.gouv.fr) et annuaire national (`www/networks.json` de ce dépôt, s'il est public). Les lignes nouvelles d'une ville sont demandées à Transitous à l'ouverture de son réseau. Horaires et perturbations sont toujours lus en direct.
+
+## Carte
+
+MapLibre GL (`www/vendor`) affiche les données vectorielles « Plan IGN » et les photos aériennes de l'IGN, sans clé. `www/mapstyle.js` contient le style (jour, nuit, satellite, bâtiments 3D) et `www/map.js` la caméra, les tracés et les véhicules.

@@ -3,7 +3,7 @@ import { api, forgetAlerts, idfLines, lineById, nearParis, setLines } from './da
 import { discover, loadDirectory, loadTables, refreshData, syncedAt } from './sync.js';
 import { linesOf, network, networks, plainText } from './networks.js';
 import { connect, publish, REPORT_TYPES, vote } from './reports.js';
-import { CHATELET, drawLines, drawReports, drawStops, fit, focus, map, onVehicle, track } from './map.js';
+import { CHATELET, drawLines, drawReports, drawStops, fit, focus, follow, mapPrefs, onVehicle, recenter, setMapPref, track } from './map.js';
 import { guide, guideAct, resumeGuide, startGuide } from './guide.js';
 
 const view = $('#view');
@@ -46,7 +46,7 @@ const TAB = { around: 'around', stop: 'around', trip: 'trip', journey: 'trip', t
 function show(name, params) {
   current = { name, params }; const t = ++token; clearInterval(timer);
   for (const b of document.querySelectorAll('#tabs button')) b.toggleAttribute('aria-current', b.dataset.tab === TAB[name]);
-  view.scrollTop = 0;
+  view.scrollTop = 0; quick();
   VIEWS[name](params, () => t === token);
 }
 /** Rafraîchit la vue courante tant qu'elle est affichée et que l'écran est allumé. */
@@ -69,7 +69,9 @@ const ORDER = Object.keys(MODES);
 function depRows(deps, stopId, max = Infinity) {
   const groups = groupDepartures(deps).filter((g) => !state.modes.size || current.name !== 'around' || state.modes.has(g[0].line.mode))
     .sort((a, b) => ORDER.indexOf(a[0].line.mode) - ORDER.indexOf(b[0].line.mode) || a[0].line.code.localeCompare(b[0].line.code, 'fr', { numeric: true }) || a[0].at - b[0].at);
-  return groups.slice(0, max).map((g) => {
+  const lines = new Map(); for (const g of groups.slice(0, max)) { const k = g[0].line.id; (lines.get(k) || lines.set(k, []).get(k)).push(g); }
+  return [...lines.values()].map((list) => `<div class="dep">${badge(list[0][0].line)}<div>${list.map(direction).join('')}</div></div>`).join('');
+  function direction(g) {
     const d = g[0]; const alert = worst(d.line.id); const extra = [];
     if (d.delay > 1) extra.push(`<span class="late">retard ${d.delay} min</span>`);
     if (d.platform) extra.push(`voie ${esc(d.platform)}`);
@@ -77,8 +79,8 @@ function depRows(deps, stopId, max = Infinity) {
     if (d.mission) extra.push(esc(d.mission));
     if (alert) extra.push(`<span class="${alert.severity}">${alert.severity === 'blocking' ? 'interruption signalée' : 'perturbé'}</span>`);
     if (!d.realtime) extra.push('horaire théorique');
-    return `<button class="row" data-act="line" data-id="${esc(d.line.id)}" data-trip="${esc(g.find((x) => !x.cancelled)?.trip || '')}" data-stop="${esc(stopId || '')}">${badge(d.line)}<span class="grow"><strong>${esc(d.destination || d.line.name)}</strong><span class="soft">${extra.join(', ')}</span></span><span class="waits">${g.slice(0, 2).map((x) => waitHtml(x.at, x)).join('')}</span></button>`;
-  }).join('');
+    return `<button class="row" data-act="line" data-id="${esc(d.line.id)}" data-trip="${esc(g.find((x) => !x.cancelled)?.trip || '')}" data-stop="${esc(stopId || '')}" aria-label="${esc(lineName(d.line))} vers ${esc(d.destination || d.line.name)}"><span class="grow"><strong>${esc(d.destination || d.line.name)}</strong><span class="soft">${extra.join(', ')}</span></span><span class="waits">${g.slice(0, 2).map((x) => waitHtml(x.at, x)).join('')}</span></button>`;
+  }
 }
 const RANK = { blocking: 2, delay: 1, info: 0 };
 const alertsFor = (id) => state.disruptions.filter((d) => d.lines.some((l) => l.id === id)).sort((a, b) => RANK[b.severity] - RANK[a.severity]);
@@ -102,7 +104,7 @@ const VIEWS = {
       state.nearby = stops;
       const shown = stops.map((s) => [s, depRows(s.departures, s.id, 8)]).filter(([, rows]) => rows).slice(0, 12);
       drawStops(shown.map(([s]) => s), (s) => go('stop', { id: s.id }));
-      view.innerHTML = `${chips()}<p class="soft gpsdot" id="gpsinfo" hidden></p>` + (shown.map(([s, rows]) => `<section><button class="stophead" data-act="stop" data-id="${esc(s.id)}"><span class="clip">${esc(s.name)}</span><span class="soft">${meters(s.distance)}</span></button>${rows}</section>`).join('')
+      view.innerHTML = `${chips()}<p class="soft gpsdot" id="gpsinfo" hidden></p>` + (shown.map(([s, rows]) => `<section><button class="stophead" data-act="stop" data-id="${esc(s.id)}"><span class="clip">${esc(s.name)}</span><span class="soft foot">${icon('walk')}${mins(s.distance)}</span></button>${rows}</section>`).join('')
         || `<p class="empty">Aucun passage ${state.modes.size ? 'de ce type ' : ''}prévu près d’ici.${state.modes.size ? '' : ' Cherchez une adresse ou un arrêt en haut de l’écran.'}</p>`);
       tickWaits(); showGps();
     };
@@ -115,7 +117,7 @@ const VIEWS = {
       let r; try { r = await api('departures', { stop: id }); } catch (e) { if (live() && first) view.innerHTML = heading('<h1>Arrêt</h1>') + failure(e.message); return; }
       if (!live()) return;
       const s = r.stop; current.stop = s; current.lines = s.lines;
-      if (first) { drawLines([]); drawStops([s], () => {}); setPlace(s); focus(s, 16); track({ lines: s.lines }); }
+      if (first) { drawLines([]); drawStops([s], () => {}); setPlace(s); focus(s, 15.4); track({ lines: s.lines }); }
       view.innerHTML = `${heading(`<h1>${esc(s.name)}</h1><p class="soft">${[s.city, state.home && meters(dist(state.home, s))].filter(Boolean).map(esc).join(', ')}</p>`, starBtn('stop', favs.stops.some((x) => x.id === s.id)))}
         <div class="btns"><button class="btn" data-act="to">Y aller</button><button class="btn alt" data-act="from">Partir d’ici</button></div>
         ${depRows(r.departures, s.id) || '<p class="empty">Aucun passage prévu pour le moment. Le service est peut-être terminé.</p>'}
@@ -202,7 +204,7 @@ const VIEWS = {
     setSheet(1); view.innerHTML = `${heading(`<h1>${time(j.departure)} – ${time(j.arrival)}</h1><p class="soft">${day(j.departure) ? `${day(j.departure)}, ` : ''}${mins(j.duration)}, ${mins(j.walking)} à pied</p>`)}
       <div class="btns">${guide.active ? '' : '<button class="btn" data-act="start">Démarrer</button>'}<button class="btn alt" data-act="share">Partager l’arrivée</button></div>
       ${j.alerts.map((a) => `<p class="${a.severity}" style="margin-bottom:8px">${esc(alertTitle(a))}${a.kind === 'rider' ? ' (voyageurs)' : ''}</p>`).join('')}
-      <div style="margin-top:18px">${stepsHtml(j)}</div>`;
+      ${ribbon(j)}<div style="margin-top:20px">${stepsHtml(j)}</div>`;
     drawJourney(j); track({ lines: j.sections.filter((s) => s.line).map((s) => s.line) });
     current.lines = j.sections.filter((s) => s.line).map((s) => s.line);
     void live;
@@ -243,7 +245,7 @@ const VIEWS = {
     setSheet(1); drawStops([], () => {}); drawLines([]); await directory; if (!live()) return;
     const n = id === 'idf' ? { name: 'Île-de-France Mobilités', region: 'Île-de-France', ...CHATELET } : network(id); const lines = id === 'idf' ? idfLines() : linesOf(id);
     if (!n) { view.innerHTML = heading('<h1>Réseau</h1>') + failure('Ce réseau n’est plus dans l’annuaire.'); return; }
-    setPlace(n); if (n.region !== 'National') focus(n, 13); track();
+    setPlace(n); if (n.region !== 'National') focus(n, 12); track();
     view.innerHTML = `${heading(`<h1>${esc(n.name)}</h1><p class="soft">${esc(netInfo({ ...n, count: lines.length }))}</p>`)}${lines.length > 12 ? '<input class="field" type="search" id="lq" placeholder="Numéro ou destination" aria-label="Chercher une ligne" autocomplete="off">' : ''}<div id="results"></div>`;
     const draw = () => {
       const w = plainText($('#lq')?.value || '').split(/\s+/).filter(Boolean); const l = lines.filter((x) => w.every((k) => plainText(`${lineName(x)} ${x.name}`).includes(k)));
@@ -282,10 +284,12 @@ async function compute(live) {
     drawJourney(list.find((j) => j.recommended) || list[0]);
     box.innerHTML = list.map((j, i) => {
       const a = j.alerts[0];
-      return `<button class="journey" data-act="journey" data-i="${i}">${j.recommended && list.length > 1 ? '<span class="tag">Conseillé</span>' : ''}<div class="times"><span>${time(j.departure)} – ${time(j.arrival)}</span><span>${mins(j.duration)}</span></div><div class="path">${j.sections.filter((s) => s.line || (s.type === 'walk' && s.duration > 90)).map((s) => (s.line ? badge(s.line) : `${icon('walk')}${mins(s.duration)}`)).join(' ')}</div><span class="soft">${j.transfers ? `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}` : 'Direct'}</span>${a ? `<span class="${a.severity} clip">${esc(alertTitle(a))}${j.alerts.length > 1 ? ` (+${j.alerts.length - 1})` : ''}</span>` : ''}</button>`;
+      return `<button class="journey" data-act="journey" data-i="${i}">${j.recommended && list.length > 1 ? '<span class="tag">Conseillé</span>' : ''}<div class="times"><span>${time(j.departure)} – ${time(j.arrival)}</span><span>${mins(j.duration)}</span></div>${ribbon(j)}<span class="soft">${j.transfers ? `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}` : 'Direct'}</span>${a ? `<span class="${a.severity} clip">${esc(alertTitle(a))}${j.alerts.length > 1 ? ` (+${j.alerts.length - 1})` : ''}</span>` : ''}</button>`;
     }).join('');
   } catch (e) { if (live() && mine === compute.n) box.innerHTML = failure(e.message); }
 }
+/** Frise du trajet : chaque tronçon occupe la place de sa durée. */
+const ribbon = (j) => `<div class="ribbon">${j.sections.filter((s) => s.line || s.duration > 60).map((s) => (s.line ? `<span class="${esc(s.line.mode)}" style="flex-grow:${Math.round(s.duration)};--c:${esc(s.line.color)};--t:${esc(s.line.text)}" aria-label="${esc(lineName(s.line))}">${esc(s.line.code)}</span>` : s.type === 'walk' ? `<i style="flex-grow:${Math.round(s.duration)}" aria-label="${mins(s.duration)} à pied">${icon('walk')}${Math.round(s.duration / 60)}</i>` : `<i class="wait" style="flex-grow:${Math.round(s.duration)}"></i>`)).join('')}</div>`;
 function stepsHtml(j) {
   return j.sections.filter((s) => s.type !== 'wait').map((s) => (s.line
     ? `<div class="step" style="--c:${esc(s.line.color)}"><b>${esc(s.from.name)}<span>${time(s.departure)}</span></b><div class="badges">${badge(s.line)}<span>vers ${esc(s.direction)}${s.platform ? `, voie ${esc(s.platform)}` : ''}</span></div>${s.delay > 1 ? `<span class="late">retard ${s.delay} min</span>` : ''}<details><summary>${s.stops.length - 1} arrêt${s.stops.length > 2 ? 's' : ''}, ${mins(s.duration)}</summary>${s.stops.slice(1).map((x) => `<div class="soft">${time(x.at)} ${esc(x.name)}</div>`).join('')}</details><b style="margin-top:4px">Descendre à ${esc(s.to.name)}<span>${time(s.arrival)}</span></b></div>`
@@ -307,6 +311,20 @@ function pick(it) {
   else if (place) state.trip.to = place;
   else { if (!state.home) { toast('Position inconnue. Autorisez la localisation.'); return; } state.trip.to = { ...state.home, name: 'Ma position' }; }
   if (p === 'any') go('trip', {}, { replace: true }); else back('trip');
+}
+
+/* ---------- Apparence de la carte et raccourcis ---------- */
+function openLayers() {
+  const p = mapPrefs(); const d = $('#dialog'); const tile = (k, v, on, art, name) => `<button class="look" data-act="layer" data-k="${k}" data-v="${v}" aria-pressed="${on}"><i class="${art}"></i>${name}</button>`;
+  d.innerHTML = `<div class="head"><h1 class="grow">Carte</h1><button class="icon" data-act="closedlg" aria-label="Fermer">${icon('close')}</button></div>
+    <div class="looks">${tile('photo', 0, !p.photo, 'plan', 'Plan')}${tile('photo', 1, p.photo, 'photo', 'Satellite')}</div>
+    <button class="row" data-act="layer" data-k="relief" data-v="${p.relief ? 0 : 1}" role="switch" aria-checked="${p.relief}"><span class="grow"><strong>Vue en 3D</strong><span class="soft">Bâtiments à leur vraie hauteur. À couper si la carte est lente.</span></span><i class="switch"></i></button>
+    <p class="soft" style="margin-top:12px">Les couleurs passent en mode nuit avec le thème sombre du téléphone. Deux doigts pour tourner et incliner la carte.</p>`;
+  if (!d.open) d.showModal();
+}
+function quick() {
+  const list = [['home', 'Domicile', favs.home], ['work', 'Travail', favs.work]].filter((x) => x[2]); const el = $('#quick'); el.hidden = current.name !== 'around' || !list.length;
+  el.innerHTML = list.map(([k, n]) => `<button data-act="quick" data-k="${k}">${n}</button>`).join('');
 }
 
 /* ---------- Signalement ---------- */
@@ -380,7 +398,8 @@ const ACT = {
   update: () => native.installUpdate(),
   updatelater: () => { store.set('later', state.update.version); state.update = null; notices(); },
   net: (d) => go('net', { id: d.id }),
-  locate: () => { startGps(); if (gps.pos) { const p = usable(gps.pos); if (!p) { toast('Vous êtes hors de France : la carte reste sur Paris.'); return; } state.home = p; focus(p); if (current.name === 'around') show('around', {}); } else toast(gps.error === 'denied' ? 'Autorisez la localisation dans les réglages du téléphone.' : 'Recherche de votre position…'); },
+  locate: () => { startGps(); if (guide.active && recenter()) return; if (gps.pos) { const p = usable(gps.pos); if (!p) { toast('Vous êtes hors de France : la carte reste sur Paris.'); return; } state.home = p; focus(p); if (current.name === 'around') show('around', {}); } else toast(gps.error === 'denied' ? 'Autorisez la localisation dans les réglages du téléphone.' : 'Recherche de votre position…'); },
+  layers: openLayers, layer: (d) => { setMapPref(d.k, d.v === '1'); openLayers(); },
   report: openReport, closedlg: () => $('#dialog').close(), sendreport: (d) => sendReport(d.k),
   vote: async (d) => { try { await vote(d.id, d.yes === '1'); toast('Merci, c’est noté.'); if (current.name === 'stop') show('stop', current.params); } catch (e) { toast(e.message); } if ($('#dialog').open) $('#dialog').close(); },
   fav: (d) => { const it = d.kind === 'stop' ? current.stop : current.line; const key = `${d.kind}s`; const i = favs[key].findIndex((x) => x.id === it.id); if (i < 0) favs[key].push(d.kind === 'stop' ? { id: it.id, name: it.name, lat: it.lat, lon: it.lon } : it); else favs[key].splice(i, 1); saveFavs(); const b = view.querySelector('[data-act=fav]'); b.outerHTML = starBtn(d.kind, i < 0); toast(i < 0 ? 'Ajouté aux favoris.' : 'Retiré des favoris.'); },
@@ -391,7 +410,7 @@ const ACT = {
   avoid: (d) => { const s = new Set(state.trip.avoid); toggle(s, d.k); state.trip.avoid = [...s]; saveTrip(); refreshTrip(); },
   quick: (d) => { state.trip.to = favs[d.k]; state.trip.from = null; if (current.name === 'trip') refreshTrip(); else go('trip'); },
   journey: (d) => go('journey', { i: +d.i }),
-  start: () => { startGuide(structuredClone(state.journeys[current.params.i]), state.dest); show('journey', current.params); setSheet(0); },
+  start: () => { follow(true); startGuide(structuredClone(state.journeys[current.params.i]), state.dest); show('journey', current.params); setSheet(0); },
   share: async () => { const j = state.journeys[current.params.i]; const text = `J’arrive à ${state.dest.name} vers ${time(j.arrival)} (${j.sections.filter((s) => s.line).map((s) => lineName(s.line)).join(', ') || 'à pied'}).`; try { if (native) native.share(text); else if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Message copié.'); } } catch { /* partage annulé */ } },
 };
 document.addEventListener('change', (e) => { if (e.target.id === 'dir') { const trip = e.target.value; e.target.blur(); go('line', { id: current.line.id, stop: current.line.stop, trip }, { replace: true }); }; });
@@ -401,7 +420,7 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest('[data-act]'); if (a) ACT[a.dataset.act]?.(a.dataset, a);
   else if (e.target === $('#dialog')) $('#dialog').close();
 });
-guide.hooks.change = () => { if (guide.active) drawJourney({ sections: guide.active.j.sections.slice(guide.active.i) }); if (!guide.active && current?.name === 'journey') show('journey', current.params); else setSheet(snap); };
+guide.hooks.change = () => { follow(!!guide.active); if (guide.active) drawJourney({ sections: guide.active.j.sections.slice(guide.active.i) }); if (!guide.active && current?.name === 'journey') show('journey', current.params); else setSheet(snap); };
 
 /* ---------- Démarrage ---------- */
 const usable = (p) => (inFrance(p) ? { lat: p.lat, lon: p.lon } : null);
@@ -428,4 +447,3 @@ connect(lineById, setReports);
 setTimeout(loadDisruptions, 4000); setTimeout(() => native?.checkUpdate(), 6000);
 /* Données : une actualisation par semaine, puis les lignes nouvelles autour de soi */
 setTimeout(async () => { await directory; await refreshData(setLines).catch(() => {}); if (state.home) await discover(state.home).catch(() => {}); }, 9000);
-map.invalidateSize();

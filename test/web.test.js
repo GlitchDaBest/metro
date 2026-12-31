@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
+import { mapStyle } from '../www/mapstyle.js';
 import { feedTitles, gpsFeeds, idfTable, routesToLines } from '../www/sync.js';
 import { addLines, find, linesOf, network, networkLine, setNetworks } from '../www/networks.js';
 import { inFrance, setPlace, time } from '../www/core.js';
@@ -113,4 +114,11 @@ test('API : catalogue GPS, adresses officielles seulement', () => {
   const d = [{ id: '1', title: 'T1', resources: [r('https://pirate.fr/x'), r(ok)] }, { id: '2', title: 'T2', resources: [r('http://pirate.fr/x')] }];
   assert.deepEqual(gpsFeeds(d, [src('a', '1'), src('b', '2')], { 'fr-a': 'https://www.data.gouv.fr/api/1/datasets/r/vieux', 'fr-c': 'c' }), { 'fr-a': ok, 'fr-c': 'c' });
   assert.deepEqual(feedTitles(d, [src('a', '1')]), { 'fr-a': 'T1' }); assert.throws(() => idfTable([]));
+});
+test('fond de carte : jour, nuit, satellite et 3D gardent nos tracés, une source connue par couche', () => {
+  for (const dark of [false, true]) for (const photo of [false, true]) for (const relief of [false, true]) {
+    const s = mapStyle({ dark, photo, relief, data: {} }); const ids = s.layers.map((l) => l.id); assert.equal(new Set(ids).size, ids.length);
+    for (const l of s.layers) { assert.ok(l.type === 'background' || s.sources[l.source], l.id); assert.ok(!JSON.stringify(l).includes('null,') , l.id); }
+    for (const k of ['trace', 'marche', 'arrets', 'vehicles', 'followed']) assert.ok(ids.includes(k)); assert.equal(ids.includes('batiments-3d'), relief && !photo);
+  }
 });
