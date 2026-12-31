@@ -14,7 +14,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const CSP = "default-src 'self'; img-src 'self' data: https://data.geopf.fr; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const RANK = { blocking: 3, delay: 2, info: 0 };
 
-export function createApp({ provider, dataDir = null, trustProxy = false }) {
+export function createApp({ provider, dataDir = null, trustProxy = false, ipHeader = '' }) {
   const streams = new Set();
   const reports = new Reports(dataDir, (list) => { for (const s of streams) s.write(`event: reports\ndata: ${JSON.stringify(list)}\n\n`); });
   const riders = new Riders();
@@ -104,7 +104,7 @@ export function createApp({ provider, dataDir = null, trustProxy = false }) {
     const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
       if (!url.pathname.startsWith('/api/')) return await serveStatic(req, url, res);
-      const ip = (trustProxy && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket.remoteAddress;
+      const ip = (trustProxy && ((ipHeader && req.headers[ipHeader]) || String(req.headers['x-forwarded-for'] || '').split(',').pop().trim())) || req.socket.remoteAddress;
       const n = (hits.get(ip) || 0) + 1; hits.set(ip, n);
       if (n > 150) throw new HttpError(429, 'Trop de requêtes. Patientez quelques secondes.');
       if (url.pathname === '/api/events' && req.method === 'GET') {
@@ -150,7 +150,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const key = process.env.PRIM_API_KEY?.trim();
   const provider = key ? new Prim(key) : new Demo();
   if (key) { provider.loadReferential(); setInterval(() => provider.loadReferential(), 86400e3).unref(); }
-  const server = createApp({ provider, dataDir: process.env.DATA_DIR || join(ROOT, 'data'), trustProxy: process.env.TRUST_PROXY === '1' });
+  const server = createApp({ provider, dataDir: process.env.DATA_DIR || join(ROOT, 'data'), trustProxy: process.env.TRUST_PROXY === '1', ipHeader: (process.env.CLIENT_IP_HEADER || '').toLowerCase() });
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, () => console.log(`Voie Libre : http://localhost:${port}  (${key ? 'temps réel Île-de-France Mobilités' : 'MODE DÉMO, données simulées ; ajoutez PRIM_API_KEY pour le temps réel'})`));
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.closeStreams(); server.close(() => process.exit(0)); server.closeAllConnections?.(); });

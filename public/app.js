@@ -382,6 +382,11 @@ const start = location.hash.slice(1);
 history.replaceState({ name: TAB[start] === start ? start : 'around', params: {}, depth: 0 }, '', '/');
 api('status').then((s) => { state.status = s; notices(); if (current.redraw) current.redraw(); }, (e) => toast(e.message));
 show(history.state.name, {}); loadDisruptions(); startGps(); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
-new EventSource('/api/events').addEventListener('reports', (e) => setReports(JSON.parse(e.data)));
+(function listen() {
+  const s = new EventSource('/api/events');
+  s.addEventListener('reports', (e) => setReports(JSON.parse(e.data)));
+  // Le navigateur abandonne si le serveur répond une erreur (redémarrage, réveil) : on relance
+  s.addEventListener('error', () => { if (s.readyState === EventSource.CLOSED) setTimeout(listen, 10e3); });
+}());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 map.invalidateSize();

@@ -20,6 +20,11 @@ La géolocalisation et l'installation exigent une adresse **HTTPS** : il faut h�
 Variables à définir chez l'hébergeur : `PRIM_API_KEY`, `TRUST_PROXY=1`, et `DATA_DIR` vers un disque persistant pour garder les signalements.
 Ensuite, ouvrir l'adresse puis : iPhone, Safari > Partager > Sur l'écran d'accueil ; Android, Chrome > menu > Installer l'application.
 
+### Render, le plus simple
+
+`render.yaml` contient toute la configuration : sur Render, **New > Blueprint**, choisir ce dépôt, coller la clé PRIM.
+L'offre gratuite s'endort après 15 minutes sans visite (réveil d'environ une minute) et efface alors les signalements.
+
 Une seule instance du serveur : les positions partagées sont en mémoire et les signalements dans un fichier.
 
 ## Ce qui est réel, ce qui est estimé

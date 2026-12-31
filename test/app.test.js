@@ -103,6 +103,12 @@ test('voyageurs à bord regroupés puis effacés', () => {
   const [g, ...rest] = r.onLine('L', now); assert.equal(g.count, 2); assert.equal(rest.length, 0);
   assert.equal(r.onLine('L', now + 91e3).length, 0);
 });
+test('HTTP : limite par visiteur derrière un proxy', async (t) => {
+  const app = createApp({ provider: new Demo(), trustProxy: true, ipHeader: 'cf-connecting-ip' }); await new Promise((r) => app.listen(0, r)); t.after(() => { app.closeAllConnections(); app.close(); });
+  const hit = async (ip) => { const r = await fetch(`http://127.0.0.1:${app.address().port}/api/status`, { headers: { 'cf-connecting-ip': ip, 'x-forwarded-for': '9.9.9.9' } }); await r.arrayBuffer(); return r.status; };
+  for (let i = 0; i < 150; i++) await hit('1.1.1.1');
+  assert.equal(await hit('1.1.1.1'), 429); assert.equal(await hit('2.2.2.2'), 200);
+});
 test('HTTP : parcours complet en démo', async (t) => {
   const app = createApp({ provider: new Demo() }); await new Promise((r) => app.listen(0, r)); t.after(() => { app.closeAllConnections(); app.close(); });
   const base = `http://127.0.0.1:${app.address().port}`;

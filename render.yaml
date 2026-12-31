@@ -1,0 +1,19 @@
+# Hébergement sur Render : New > Blueprint, puis choisir ce dépôt.
+services:
+  - type: web
+    name: voie-libre
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/status
+    envVars:
+      - key: PRIM_API_KEY
+        sync: false # demandée par Render à la création, jamais écrite ici
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
