@@ -1,9 +1,8 @@
 {
   "name": "voie-libre",
   "version": "1.0.0",
-  "description": "Le Waze des transports en commun franciliens : temps réel, signalements, guidage.",
+  "description": "Voie Libre : interface embarquée dans l'application Android (dossier www)",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20.12" },
-  "scripts": { "start": "node server.js", "test": "node --test --test-reporter=spec test/*.test.js" }
+  "scripts": { "test": "node --test --test-reporter=spec test/*.test.js" }
 }

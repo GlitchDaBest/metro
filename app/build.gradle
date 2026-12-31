@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' version '8.13.0' }
+
+def signing = new Properties()
+def signingFile = rootProject.file('keystore.properties')
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
+android {
+    namespace 'fr.voielibre.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'fr.voielibre.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    // L'interface web est embarquée telle quelle dans l'APK, sous assets/www
+    sourceSets.main.assets.srcDirs = [layout.buildDirectory.dir('web')]
+    signingConfigs {
+        if (signingFile.exists()) release {
+            storeFile rootProject.file(signing.storeFile); storePassword signing.storePassword
+            keyAlias signing.keyAlias; keyPassword signing.keyPassword
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.findByName('release') } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    testOptions { unitTests { includeAndroidResources = true } }
+}
+
+def web = tasks.register('copyWeb', Sync) { from(rootProject.file('www')) { into 'www' }; into layout.buildDirectory.dir('web') }
+tasks.named('preBuild') { dependsOn web }
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

@@ -1,3 +1,10 @@
 node_modules/
-data/
+.gradle/
+build/
+local.properties
+# Clé de signature : à garder chez soi, jamais dans le dépôt
+keystore.properties
+*.jks
+*.keystore
+*.apk
 .env

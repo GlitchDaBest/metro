@@ -1,54 +1,42 @@
 # Voie Libre
 
-Le « Waze » des transports en commun franciliens : métro, RER, trains, trams, bus et cars. Application web mobile installable sur iPhone et Android.
+Le « Waze » des transports en commun franciliens, en application Android : métro, RER, trains, trams, bus et cars.
+Aucun serveur, aucune clé, aucun compte : l'application interroge directement des API publiques.
 
-## Démarrer
+## Installer
 
-Node.js 20.12 ou plus récent, aucune dépendance à installer.
+Copier l'APK sur le téléphone, l'ouvrir, puis accepter l'installation depuis cette source. Android 8 ou plus récent.
 
-```sh
-cp .env.example .env    # puis renseigner PRIM_API_KEY
-node server.js          # http://localhost:3000
-```
+## D'où viennent les données
 
-Sans clé, l'application démarre en **mode démo** : réseau réduit, horaires et trafic simulés, bandeau « Démo » affiché.
-Clé gratuite : créer un compte sur <https://prim.iledefrance-mobilites.fr> et générer un jeton. Elle reste sur le serveur et n'est jamais envoyée au téléphone.
-
-## Sur le téléphone
-
-La géolocalisation et l'installation exigent une adresse **HTTPS** : il faut héberger le serveur (un `Dockerfile` est fourni).
-Variables à définir chez l'hébergeur : `PRIM_API_KEY`, `TRUST_PROXY=1`, et `DATA_DIR` vers un disque persistant pour garder les signalements.
-Ensuite, ouvrir l'adresse puis : iPhone, Safari > Partager > Sur l'écran d'accueil ; Android, Chrome > menu > Installer l'application.
-
-### Render, le plus simple
-
-`render.yaml` contient toute la configuration : sur Render, **New > Blueprint**, choisir ce dépôt, coller la clé PRIM.
-L'offre gratuite s'endort après 15 minutes sans visite (réveil d'environ une minute) et efface alors les signalements.
-
-Une seule instance du serveur : les positions partagées sont en mémoire et les signalements dans un fichier.
-
-## Ce qui est réel, ce qui est estimé
-
-| Donnée | Source |
+| Donnée | Source publique |
 | --- | --- |
-| Prochains passages, retards | PRIM `stop-monitoring`, repli sur le calculateur Navitia |
-| Position des véhicules | **Estimée** depuis les heures de passage (PRIM `estimated-timetable`) : aucun GPS de véhicule n'est utilisé. Pour le métro, une rame est placée sur un tronçon quand elle est attendue à l'arrêt suivant avant l'arrêt précédent |
-| Véhicules à halo jaune | GPS de voyageurs ayant touché « Je suis à bord » |
-| Trafic, travaux | PRIM `disruptions_bulk` |
-| Itinéraires, recherche | PRIM Navitia v2 |
-| Couleurs et types de ligne | Open data IDFM, référentiel des lignes. « Car » = lignes de bus express |
+| Passages, retards, suppressions, voies, info trafic, itinéraires, recherche | [Transitous](https://transitous.org/sources), qui intègre le temps réel d'Île-de-France Mobilités |
+| Position des véhicules | **Estimée** le long du tracé d'après les heures en temps réel, ce n'est pas un GPS. Atténuée quand l'horaire est théorique |
+| Signalements entre voyageurs | Canal public [ntfy.sh](https://ntfy.sh), conservés 12 h au plus |
+| Lignes (couleurs, types) | Open data Île-de-France Mobilités, embarqué dans `www/lines.json` |
 | Fond de carte | IGN Géoplateforme |
 
-## Quotas
+Transitous est tenu par des bénévoles, sans garantie de service. Ses conditions réservent l'usage aux projets libres et non commerciaux, avec un lien visible vers les sources : à relire avant toute publication sur un store.
 
-Le serveur partage les réponses entre utilisateurs (passages 25 s, véhicules 60 s, trafic 2 min) et compte ses appels du jour dans `/api/status`. Les quotas dépendent de la date du jeton : à vérifier dans son compte PRIM, avec une demande d'augmentation avant une ouverture au public.
+Le canal des signalements est public : n'importe qui peut y écrire. L'application ignore tout ce qui n'est pas un signalement valide, n'affiche aucun texte libre et retire un signalement contesté par deux personnes. Aucune identité n'est envoyée ; la position est celle de l'arrêt, ou arrondie à 100 m environ. ntfy.sh voit l'adresse IP, comme tout site web.
 
-## Vie privée et cadre légal
+Les contrôleurs ne peuvent pas être signalés : diffuser leur présence est puni par la loi (code des transports, art. L2242-10).
 
-- Pas de compte. Le partage de position est volontaire, gardé 90 s en mémoire, regroupé par véhicule.
-- Pas de texte libre dans les signalements, donc rien à modérer.
-- Pas de signalement des contrôleurs : diffuser leur présence est puni par la loi (code des transports, art. L2242-10).
+## Organisation
 
-## Tests
+- `www/` : l'interface (HTML, CSS, JavaScript sans dépendance à compiler). `data.js` parle à Transitous, `reports.js` gère les signalements, `guide.js` le guidage.
+- `app/` : l'application Android. `MainActivity` affiche l'interface embarquée, `RideService` prévient avant l'arrêt de descente même écran éteint.
+- `tools/lines.mjs` : met à jour `www/lines.json`.
 
-`npm test`. Les réponses PRIM des tests sont écrites d'après la documentation, pas capturées.
+## Compiler
+
+JDK 17 ou plus récent et SDK Android 35 (ou simplement Android Studio) :
+
+```sh
+./gradlew assembleRelease        # app/build/outputs/apk/release/
+npm test                         # tests de l'interface
+./gradlew testReleaseUnitTest    # tests Android
+```
+
+Pour signer, placer `voie-libre.jks` et `keystore.properties` à la racine (jamais dans Git). Une mise à jour doit être signée avec la même clé que la version installée, sinon Android la refuse. Penser à augmenter `versionCode`.
