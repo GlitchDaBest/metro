@@ -13,8 +13,10 @@ const ROUTES = 'https://api.transitous.org/api/experimental/map/routes';
 const get = async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(45e3) }); if (!r.ok) throw new Error(`${r.status} ${url}`); return r.json(); };
 /* Trop volumineux pour localStorage : on utilise le cache du navigateur */
 const box = async () => (globalThis.caches ? caches.open(BOX) : null);
-const saved = async (name) => { try { const r = await (await box())?.match(`/donnees/${name}`); return r ? await r.json() : null; } catch { return null; } };
-const keep = async (name, data) => { try { await (await box())?.put(`/donnees/${name}`, new Response(JSON.stringify(data))); } catch { /* stockage plein : on garde les données embarquées */ } };
+export const saved = async (name) => { try { const r = await (await box())?.match(`/donnees/${name}`); return r ? await r.json() : null; } catch { return null; } };
+export const keep = async (name, data) => { try { await (await box())?.put(`/donnees/${name}`, new Response(JSON.stringify(data))); } catch { /* stockage plein : on garde les données embarquées */ } };
+/** Efface les journées enregistrées qui ne servent plus. */
+export const tidyDays = async (wanted) => { try { const b = await box(); for (const r of await b?.keys() || []) { const n = decodeURIComponent(new URL(r.url).pathname.split('/donnees/')[1] || ''); if (n.startsWith('jour-') && !wanted.has(n)) await b.delete(r); } } catch { /* sans effet */ } };
 const bundled = async (file) => (await fetch(file)).json();
 
 /* ---------- Transformations, partagées avec tools/ ---------- */

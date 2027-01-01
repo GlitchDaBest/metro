@@ -171,14 +171,19 @@ public final class MainActivity extends Activity {
         /** Favoris et réglage de l'alerte, pour le widget et l'alerte qui tournent sans l'interface. */
         @JavascriptInterface public void setFavorites(String json) {
             if (json.equals(Live.prefs(MainActivity.this).getString("favoris", ""))) return;
-            Live.prefs(MainActivity.this).edit().putString("favoris", json).commit(); Morning.schedule(MainActivity.this); DeparturesWidget.update(MainActivity.this);
+            Live.prefs(MainActivity.this).edit().putString("favoris", json).commit(); Morning.schedule(MainActivity.this); Leave.schedule(MainActivity.this); DeparturesWidget.update(MainActivity.this); TripWidget.update(MainActivity.this);
         }
         @JavascriptInterface public boolean canNotify() { return Alerts.manager(MainActivity.this).areNotificationsEnabled(); }
         @JavascriptInterface public void testAlarm() { sendBroadcast(new Intent(MainActivity.this, Morning.class).setAction(Morning.TEST)); }
-        /** Propose d'épingler le widget. Faux si l'écran d'accueil ne sait pas le faire. */
-        @JavascriptInterface public boolean addWidget() {
+        @JavascriptInterface public void testCommute(String id) { sendBroadcast(Leave.test(MainActivity.this, id)); }
+        /** Dernière position connue, gardée sur le téléphone pour le widget de trajet. */
+        @JavascriptInterface public void setPosition(double lat, double lon) { Live.prefs(MainActivity.this).edit().putString("position", lat + "," + lon).putLong("vue", System.currentTimeMillis()).apply(); }
+        /** Propose d'épingler un widget. Faux si l'écran d'accueil ne sait pas le faire. */
+        @JavascriptInterface public boolean addWidget() { return pin(DeparturesWidget.class); }
+        @JavascriptInterface public boolean addTripWidget() { return pin(TripWidget.class); }
+        private boolean pin(Class<?> widget) {
             AppWidgetManager m = getSystemService(AppWidgetManager.class);
-            return m != null && m.isRequestPinAppWidgetSupported() && m.requestPinAppWidget(new ComponentName(MainActivity.this, DeparturesWidget.class), null, null);
+            return m != null && m.isRequestPinAppWidgetSupported() && m.requestPinAppWidget(new ComponentName(MainActivity.this, widget), null, null);
         }
         @JavascriptInterface public void askNotifications() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)

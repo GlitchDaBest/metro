@@ -2,6 +2,18 @@
 
 Chaque section devient la description de la Release du même numéro.
 
+## 1.9
+
+- Fiches horaires complètes de chaque ligne, aller et retour, jour par jour et arrêt par arrêt
+- « Partez maintenant » : enregistrez un trajet régulier, le téléphone vous dit quand partir selon les horaires réels
+- Premiers et derniers départs de chaque arrêt, avec un rappel 30 minutes avant le dernier
+- Widget « Rentrer chez moi » : l'heure d'arrivée au domicile et au travail
+- Arrêts favoris consultables sans réseau
+- Trajets combinant vélo et transports, avec votre vélo ou en libre-service
+- Ponctualité de vos lignes, d'après vos propres trajets
+- Lignes en couleur partout, plus de pastilles grises
+- Écran de bienvenue, et « Arriver avant » conseille le départ le plus tardif
+
 ## 1.8
 
 - Logos des réseaux dans la liste, sur leur page et dans la recherche

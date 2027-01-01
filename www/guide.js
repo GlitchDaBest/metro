@@ -1,5 +1,6 @@
 import { $, alertTitle, badge, buzz, dist, esc, freshGps, hush, icon, lineName, mins, native, notify, speak, startGps, store, time, toast } from './core.js';
 import { api } from './data.js';
+import { rode } from './stats.js';
 
 /* Guidage pas à pas. Le GPS prime quand il est précis ; sous terre on suit l'horaire. */
 let delegated = false; // vrai si le service Android se charge des alertes de descente
@@ -9,7 +10,7 @@ export const guide = { get active() { return g; }, hooks };
 const save = () => store.set('guide', g);
 
 export function startGuide(journey, dest) {
-  g = { j: journey, dest, i: 0, since: Date.now(), alarmed: null, said: null, voice: store.get('voice', true), offer: null, warned: journey.alerts.map((a) => a.id) };
+  g = { j: journey, dest, i: 0, since: Date.now(), alarmed: null, said: null, voice: store.get('voice', true), offer: null, warned: journey.alerts.map((a) => a.id), first: { duration: journey.duration, sections: journey.sections.filter((s) => s.line).map((s) => ({ line: s.line })) } };
   lastCheck = Date.now(); startGps(); keepAwake(); save(); render();
   native?.askNotifications(); background();
 }
@@ -19,6 +20,7 @@ export function resumeGuide() {
   store.set('guide', null); return false;
 }
 export function stopGuide(done) {
+  if (done && g?.first) rode(g.first);
   g = null; save(); lock?.release().catch(() => {}); lock = null; native?.stopRide(); $('#guide').hidden = true; document.body.classList.remove('guiding');
   if (done) toast('Vous êtes arrivé. Bonne journée !');
   hooks.change();
@@ -38,7 +40,7 @@ function say(key, text) {
   if (g.voice && !document.hidden) speak(text);
 }
 /** Ce que reçoit le proche. L'application n'envoie rien elle-même : le voyageur choisit la messagerie. */
-export const etaText = (j, dest, again) => `${again ? 'Mise à jour : j’arrive' : 'J’arrive'} à ${dest.name} vers ${time(j.arrival)}${again ? '' : ` (${j.sections.filter((s) => s.line).map((s) => lineName(s.line)).join(', ') || 'à pied'})`}.`;
+export const etaText = (j, dest, again) => `${again ? 'Mise à jour : j’arrive' : 'J’arrive'} à ${dest.name} vers ${time(j.arrival)}${again ? '' : ` (${j.sections.filter((s) => s.line).map((s) => lineName(s.line)).join(', ') || (j.sections.some((s) => s.type === 'bike') ? 'à vélo' : 'à pied')})`}.`;
 export async function shareText(text) { try { if (native) native.share(text); else if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Message copié.'); } return true; } catch { return false; } }
 const moved = () => !!g.shared && Math.abs(g.j.arrival - g.shared) >= 5 * 60e3;
 export function guideAct(a) {
@@ -74,7 +76,7 @@ function tick() {
     if (s.type === 'transit') {
       const reached = pos && s.to.lat && dist(pos, s.to) < 150;
       if ((reached && now > s.departure) || (!pos && now > s.arrival + 20e3)) move(1);
-    } else if (s.type === 'walk' && s.to) {
+    } else if ((s.type === 'walk' || s.type === 'bike') && s.to) {
       if (pos ? dist(pos, s.to) < 45 : now > s.arrival + 30e3 && g.i < g.j.sections.length - 1) move(1);
     } else if (now > s.arrival) move(1);
   }
@@ -92,7 +94,7 @@ async function recheck() {
   try {
     const aboard = rest[0].type === 'transit';
     const from = aboard ? rest[0].to : pos || rest[0].from;
-    const list = await api('journeys', { fromLat: from.lat, fromLon: from.lon, fromName: from.name, toLat: cur.dest.lat, toLon: cur.dest.lon, toName: cur.dest.name, at: aboard ? rest[0].arrival : Date.now(), ...store.get('tripParams', {}) });
+    const list = await api('journeys', { fromLat: from.lat, fromLon: from.lon, fromName: from.name, toLat: cur.dest.lat, toLon: cur.dest.lon, toName: cur.dest.name, at: aboard ? rest[0].arrival : Date.now(), ...store.get('tripParams', {}), ...(!rest.some((s) => s.type === 'bike') && { bike: '' }) }); // vélo déjà rendu ou garé
     if (g !== cur || cur.j.sections[cur.i] !== rest[0]) return;
     const pending = aboard ? rest.slice(1) : rest;
     const next = pending.find((s) => s.line);
@@ -136,11 +138,11 @@ function render() {
     }
   } else if (s.type === 'wait') { title = 'Attendez votre correspondance'; sub = nextRide ? `${esc(lineName(nextRide.line))} à ${time(nextRide.departure)}` : ''; lead = icon('delay'); }
   else {
-    const to = s.to?.name || g.dest.name; title = `Marchez jusqu’à ${esc(to)}`;
+    const to = s.to?.name || g.dest.name; const go = s.type === 'bike' ? 'Pédalez' : 'Marchez'; title = `${go} jusqu’à ${esc(to)}`;
     const m = pos && s.to?.lat ? dist(pos, s.to) * 1.25 : null;
     sub = m != null ? `Encore ${m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`}` : `Environ ${mins(s.duration)}`;
     if (nextRide) sub += `, puis ${esc(lineName(nextRide.line))} à ${time(nextRide.departure)}`;
-    lead = icon('walk'); say(`walk${g.i}${to}`, `Marchez jusqu’à ${to}.`);
+    lead = icon(s.type); say(`walk${g.i}${to}`, `${go} jusqu’à ${to}.`);
   }
   const html = `<div class="now"><div>${lead}</div><div><h1>${title}</h1><p>${sub}</p></div></div>
     ${g.offer ? `<div class="offer"><span style="flex:1">Plus rapide : arrivée ${time(g.offer.arrival)} au lieu de ${time(g.j.arrival)}</span><button data-guide="refuse">Garder</button><button data-guide="accept">Changer</button></div>` : ''}

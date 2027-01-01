@@ -1,18 +1,34 @@
-import { $, ago, alertTitle, badge, buzz, day, dist, dot, esc, gps, icon, inFrance, lineName, meters, mins, MODES, native, notify, setPlace, startGps, store, tickWaits, time, toast, waitHtml } from './core.js';
-import { api, forgetAlerts, idfLines, lineById, nearParis, setLines } from './data.js';
-import { discover, loadDirectory, loadTables, refreshData, syncedAt } from './sync.js';
+import { $, ago, alertTitle, badge, buzz, day, dist, dot, esc, gps, icon, inFrance, lineName, localHour, meters, mins, MODES, native, notify, serviceDate, setPlace, startGps, store, tickWaits, time, toast, waitHtml } from './core.js';
+import { api, departuresFrom, directionsOf, forgetAlerts, idfLines, lastOf, lineById, nearParis, planOptions, setLines } from './data.js';
+import { discover, keep, loadDirectory, loadTables, refreshData, saved, syncedAt, tidyDays } from './sync.js';
+import { forget, LATE, observe, summary } from './stats.js';
 import { linesOf, netKey, network, networkByKey, networks, plainText } from './networks.js';
 import { connect, publish, REPORT_TYPES, vote } from './reports.js';
 import { CHATELET, drawLines, drawReports, drawStops, fit, focus, follow, mapPrefs, onBike, onVehicle, recenter, setMapPref, track } from './map.js';
 import { etaText, guide, guideAct, resumeGuide, shareText, startGuide } from './guide.js';
 
 const view = $('#view');
-const state = { reports: [], disruptions: [], disruptionsError: null, nearby: [], modes: new Set(), home: null, trip: { from: null, to: null, when: 'now', at: '', avoid: [], wheelchair: false, lessWalking: false, ...store.get('tripOptions', {}) }, journeys: null };
+const state = { known: new Map(), reports: [], disruptions: [], disruptionsError: null, nearby: [], modes: new Set(), home: null, trip: { from: null, to: null, when: 'now', at: '', avoid: [], wheelchair: false, lessWalking: false, bike: '', ...store.get('tripOptions', {}) }, journeys: null };
 const favs = { home: null, work: null, stops: [], lines: [], nets: [], ...store.get('favs', {}) };
 const alarm = { on: false, at: '07:30', days: [1, 2, 3, 4, 5], ...store.get('alarm', {}) };
 /* Le widget et l'alerte du matin tournent sans l'interface : Android garde sa propre copie des favoris. */
-const shareFavs = () => native?.setFavorites(JSON.stringify({ stops: favs.stops.map(({ id, name }) => ({ id, name })), lines: favs.lines.filter((l) => l.stop).map((l) => ({ id: l.id, code: l.code, name: lineName(l), stop: l.stop })), alarm }));
-const saveFavs = () => { store.set('favs', favs); shareFavs(); };
+const commutes = store.get('commutes', []); // trajets réguliers : « Partez maintenant »
+let lasts = store.get('lasts', []).filter((x) => x.at > Date.now()); // rappels de dernier départ, pour une soirée
+const spotOf = (p) => p && { name: p.name, lat: p.lat, lon: p.lon };
+const placeName = (p) => (favs.home && dist(favs.home, p) < 50 ? 'Domicile' : favs.work && dist(favs.work, p) < 50 ? 'Travail' : p.name);
+const named = (c) => ({ ...c, from: { ...c.from, name: placeName(c.from) }, to: { ...c.to, name: placeName(c.to) } });
+const shareFavs = () => native?.setFavorites(JSON.stringify({ stops: favs.stops.map(({ id, name }) => ({ id, name })), lines: favs.lines.filter((l) => l.stop).map((l) => ({ id: l.id, code: l.code, name: lineName(l), stop: l.stop })), alarm, commutes: commutes.map(named), lasts, places: { home: spotOf(favs.home), work: spotOf(favs.work) } }));
+const saveFavs = () => { store.set('favs', favs); shareFavs(); saveDays(); };
+const followed = () => new Set(favs.lines.map((l) => l.id));
+/* Hors ligne : la journée en cours et la suivante de chaque arrêt favori restent sur le téléphone. */
+const dayKey = (stop, date) => `jour-${stop}-${date}`;
+async function saveDays() {
+  const dates = [serviceDate(), serviceDate(1)]; const stops = favs.stops.slice(0, 10); await tidyDays(new Set(stops.flatMap((s) => dates.map((d) => dayKey(s.id, d)))));
+  if (navigator.onLine === false || navigator.connection?.saveData) return;
+  for (const s of stops) for (const date of dates) { const old = await saved(dayKey(s.id, date)); if (old && Date.now() - old.seen < 20 * 3600e3) continue; try { await api('day', { stop: s.id, date }).then((b) => keep(dayKey(s.id, date), { ...b, rows: b.rows.map((r) => [...r.slice(0, 4), '', r[5]]) })); } catch { return; } }
+}
+const savedDay = async (stop, date = serviceDate()) => saved(dayKey(stop, date));
+const offlineNote = (b) => `<p class="delay" style="margin:6px 0 10px"><b>Hors ligne</b> : horaires prévus, enregistrés ${ago(b.seen)}.</p>`;
 const IDF = { id: 'idf', logo: 'idf.webp', name: 'Île-de-France Mobilités', region: 'Île-de-France', city: 'Paris', key: 'ile de france mobilites paris idf ratp transilien rer metro' };
 const favNets = () => favs.nets.map((f) => (f.id === netKey(IDF) ? IDF : networkByKey(f.id))).filter(Boolean);
 const here = () => state.home || CHATELET;
@@ -47,7 +63,7 @@ function go(name, params = {}, { replace = false } = {}) {
 }
 addEventListener('popstate', (e) => { if ($('#dialog').open) $('#dialog').close(); show(e.state?.name || 'around', e.state?.params || {}); });
 const back = (fallback = 'around') => (history.state?.depth ? history.back() : go(fallback, {}, { replace: true }));
-const TAB = { around: 'around', stop: 'around', trip: 'trip', journey: 'trip', traffic: 'traffic', nets: 'nets', net: 'nets', favs: 'favs', updates: 'favs' };
+const TAB = { around: 'around', stop: 'around', trip: 'trip', journey: 'trip', traffic: 'traffic', nets: 'nets', net: 'nets', favs: 'favs', updates: 'favs', times: 'around', stats: 'favs', commute: 'favs' };
 function show(name, params) {
   current = { name, params }; const t = ++token; clearInterval(timer);
   for (const b of document.querySelectorAll('#tabs button')) b.toggleAttribute('aria-current', b.dataset.tab === TAB[name]);
@@ -71,7 +87,7 @@ function groupDepartures(deps) {
   return [...groups.values()];
 }
 const ORDER = Object.keys(MODES);
-function depRows(deps, stopId, max = Infinity) {
+function depRows(deps, stopId, max = Infinity, last = null) {
   const groups = groupDepartures(deps).filter((g) => !state.modes.size || current.name !== 'around' || state.modes.has(g[0].line.mode))
     .sort((a, b) => ORDER.indexOf(a[0].line.mode) - ORDER.indexOf(b[0].line.mode) || a[0].line.code.localeCompare(b[0].line.code, 'fr', { numeric: true }) || a[0].at - b[0].at);
   const lines = new Map(); for (const g of groups.slice(0, max)) { const k = g[0].line.id; (lines.get(k) || lines.set(k, []).get(k)).push(g); }
@@ -84,6 +100,7 @@ function depRows(deps, stopId, max = Infinity) {
     if (d.mission) extra.push(esc(d.mission));
     if (alert) extra.push(`<span class="${alert.severity}">${alert.severity === 'blocking' ? 'interruption signalée' : 'perturbé'}</span>`);
     if (!d.realtime) extra.push('horaire théorique');
+    const end = last?.get(`${d.line.id}|${d.destination}`); if (end) extra.push(g.length === 1 || end.trip === d.trip ? '<span class="late">dernier départ</span>' : `dernier à ${time(end.at)}`);
     return `<button class="row" data-act="line" data-id="${esc(d.line.id)}" data-trip="${esc(g.find((x) => !x.cancelled)?.trip || '')}" data-stop="${esc(stopId || '')}" aria-label="${esc(lineName(d.line))} vers ${esc(d.destination || d.line.name)}"><span class="grow"><strong>${esc(d.destination || d.line.name)}</strong><span class="soft">${extra.join(', ')}</span></span><span class="waits">${g.slice(0, 2).map((x) => waitHtml(x.at, x)).join('')}</span></button>`;
   }
 }
@@ -104,8 +121,8 @@ const VIEWS = {
     const load = async (first) => {
       const p = here(); let stops; setPlace(p);
       if (first) { view.innerHTML = chips() + skeleton(5); focus(p); track({ filter: state.modes, status: (x) => { count = x.gps; showGps(); } }); }
-      try { stops = await api('nearby', { lat: p.lat, lon: p.lon }); } catch (e) { if (live() && first) view.innerHTML = failure(e.message); return; }
-      if (!live()) return;
+      try { stops = await api('nearby', { lat: p.lat, lon: p.lon }); } catch (e) { if (live() && first) { const b = (await Promise.all(favs.stops.map((s) => savedDay(s.id)))).filter(Boolean); if (live()) view.innerHTML = b.length ? offlineNote(b[0]) + b.map((x) => `<section><button class="stophead" data-act="stop" data-id="${esc(x.stop)}"><span class="clip">${esc(x.name)}</span></button>${depRows(departuresFrom(x).departures, x.stop, 6)}</section>`).join('') + '<div class="btns"><button class="btn alt" data-act="retry">Réessayer</button></div>' : failure(e.message); } return; }
+      if (!live()) return; for (const s of stops) observe(s.departures, followed());
       state.nearby = stops;
       const shown = stops.map((s) => [s, depRows(s.departures, s.id, 8)]).filter(([, rows]) => rows).slice(0, 12);
       drawStops(shown.map(([s]) => s), (s) => go('stop', { id: s.id }));
@@ -117,18 +134,21 @@ const VIEWS = {
   },
 
   async stop({ id }, live) {
-    setSheet(1); view.innerHTML = heading('<h1>Arrêt</h1>') + skeleton(5);
+    setSheet(1); view.innerHTML = heading('<h1>Arrêt</h1>') + skeleton(5); let last = null; let board = null;
+    // En soirée, on affiche l'heure du dernier départ de chaque ligne
+    const evening = () => { const h = localHour(Date.now()); return h >= 20 || h < 4; };
     const load = async (first) => {
-      let r; try { r = await api('departures', { stop: id }); } catch (e) { if (live() && first) view.innerHTML = heading('<h1>Arrêt</h1>') + failure(e.message); return; }
-      if (!live()) return;
-      const s = r.stop; current.stop = s; current.lines = s.lines;
+      let r; board = null; try { r = await api('departures', { stop: id }); } catch (e) { board = await savedDay(id); if (!live() || (!first && !board)) return; if (!board) { view.innerHTML = heading('<h1>Arrêt</h1>') + failure(e.message); return; } r = departuresFrom(board); }
+      if (!live()) return; observe(r.departures, followed());
+      const s = r.stop; current.stop = s; current.lines = s.lines; for (const x of s.lines) state.known.set(x.id, x);
       if (first) { drawLines([]); drawStops([s], () => {}); setPlace(s); focus(s, 15.4); track({ lines: s.lines }); }
       view.innerHTML = `${heading(`<h1>${esc(s.name)}</h1><p class="soft">${[s.city, state.home && meters(dist(state.home, s))].filter(Boolean).map(esc).join(', ')}</p>`, starBtn('stop', favs.stops.some((x) => x.id === s.id)))}
-        <div class="btns"><button class="btn" data-act="to">Y aller</button><button class="btn alt" data-act="from">Partir d’ici</button></div>
-        ${depRows(r.departures, s.id) || '<p class="empty">Aucun passage prévu pour le moment. Le service est peut-être terminé.</p>'}
+        ${board ? offlineNote(board) : '<div class="btns"><button class="btn" data-act="to">Y aller</button><button class="btn alt" data-act="from">Partir d’ici</button></div>'}
+        <div class="btns"><button class="btn alt" data-act="times" data-stop="${esc(id)}">${icon('clock')}Horaires et derniers départs</button></div>
+        ${depRows(r.departures, s.id, Infinity, last) || '<p class="empty">Aucun passage prévu pour le moment. Le service est peut-être terminé.</p>'}
         ${state.disruptions.filter((d) => d.stops.includes(s.id)).map((d) => disruptionHtml(d)).join('')}
         ${reportsHtml((x) => x.stop?.id === s.id)}`;
-      tickWaits();
+      tickWaits(); if (first && !board && evening()) api('day', { stop: id }).then((b) => { last = lastOf(b); if (live()) load(false); }).catch(() => {});
     };
     await load(true); if (live()) every(30e3, live, () => load(false));
   },
@@ -137,7 +157,7 @@ const VIEWS = {
     setSheet(1); view.innerHTML = heading('<h1>Ligne</h1>') + skeleton(6); drawStops([], () => {});
     let r; try { r = await api('line', { id, trip, stop }); } catch (e) { if (live()) view.innerHTML = heading('<h1>Ligne</h1>') + failure(e.message); return; }
     if (!live()) return;
-    const l = { ...r.line, stop: r.stop }; current.line = l; current.lines = [l]; let around = null; let { run } = r;
+    const l = { ...r.line, stop: r.stop }; current.line = l; state.known.set(l.id, l); current.lines = [l]; let around = null; let { run } = r;
     if (!run) { track(); drawLines([]); }
     else { setPlace(run.stops[0]); drawLines([{ color: l.color, path: run.path }]); fit(run.path); track({ line: l, run, status: (x) => { around = x; setTimeout(() => draw()); } }); }
     const draw = () => {
@@ -148,7 +168,7 @@ const VIEWS = {
       view.innerHTML = `${heading(`<div class="badges" style="margin-bottom:6px">${badge(l)}</div><h1>${run ? `Vers ${esc(run.destination)}` : esc(lineName(l))}</h1>`, starBtn('line', favs.lines.some((x) => x.id === l.id)))}
         <p><b>${where}</b>${late > 1 ? ` <span class="late">retard ${late} min</span>` : ''}</p>
         <p class="soft">${run ? `${around?.followed && now - around.followed < 180e3 ? '<span class="gpsdot"></span>Position GPS en direct' : run.realtime ? 'Position estimée d’après les heures en temps réel' : 'Horaires théoriques, pas de temps réel pour ce passage'}${around?.error ? `. ${esc(around.error)}` : around?.zoom ? '. Zoomez sur la carte pour voir les autres véhicules' : ''}` : ''}</p>
-        <div class="btns"><button class="btn alt" data-act="report">Signaler un problème</button></div>
+        <div class="btns"><button class="btn" data-act="times" data-stop="${esc(r.stop || '')}" data-line="${esc(l.id)}">${icon('clock')}Horaires</button><button class="btn alt" data-act="report">Signaler</button></div>
         <p class="${lineState(l.id)[0]}"><b>${lineState(l.id)[1]}</b></p>
         ${alertsFor(l.id).map((d) => disruptionHtml(d)).join('')}${reportsHtml((x) => x.line?.id === l.id)}
         ${r.variants.length > 1 ? `<label class="lab">Direction<select class="field" id="dir">${r.variants.map((v) => `<option value="${esc(v.trip)}"${v.destination === run?.destination ? ' selected' : ''}>${esc(v.destination)}</option>`).join('')}</select></label>` : ''}
@@ -160,7 +180,7 @@ const VIEWS = {
 
   search({ pick = 'any' }, live) {
     setSheet(2);
-    const title = { home: 'Adresse du domicile', work: 'Adresse du travail', from: 'Départ', to: 'Destination', any: 'Adresse, arrêt ou ligne' }[pick];
+    const title = { home: 'Adresse du domicile', work: 'Adresse du travail', from: 'Départ', to: 'Destination', cfrom: 'Départ du trajet régulier', cto: 'Destination du trajet régulier', any: 'Adresse, arrêt ou ligne' }[pick];
     view.innerHTML = `${heading(`<input class="field" type="search" id="q" placeholder="${title}" aria-label="${title}" autocomplete="off" enterkeyhint="search">`)}<div id="results"></div>`;
     const box = $('#results'); const input = $('#q'); let n = 0; let wait;
     const items = []; const row = (it, sub, lead) => { items.push(it); return `<button class="row" data-act="pick" data-i="${items.length - 1}">${lead || dot('pin', true)}<span class="grow"><strong>${esc(it.name)}</strong><span class="soft">${esc(sub)}</span></span></button>`; };
@@ -192,8 +212,9 @@ const VIEWS = {
     view.innerHTML = `<div class="ends"><button class="row" data-act="search" data-pick="from"><span>De</span><strong class="grow">${nameOf(t.from) || 'Ma position'}</strong></button><button class="row" data-act="search" data-pick="to"><span>À</span><strong class="grow">${nameOf(t.to) || '<span class="soft">Choisir une destination</span>'}</strong></button><button class="icon swap" data-act="swap" aria-label="Inverser départ et arrivée">${icon('swap')}</button></div>
       <div class="chips" style="margin-top:12px">${[['now', 'Maintenant'], ['dep', 'Partir à'], ['arr', 'Arriver avant']].map(([k, v]) => `<button class="chip" aria-pressed="${t.when === k}" data-act="when" data-k="${k}">${v}</button>`).join('')}</div>
       ${t.when !== 'now' ? `<label class="lab">Date et heure<input class="field" type="datetime-local" id="when" value="${esc(t.at)}"></label>` : ''}
-      <details><summary class="soft">Options${t.avoid.length || t.wheelchair || t.lessWalking ? ` (${t.avoid.length + t.wheelchair + t.lessWalking})` : ''}</summary>
+      <details><summary class="soft">Options${t.avoid.length || t.wheelchair || t.lessWalking || t.bike ? ` (${t.avoid.length + t.wheelchair + t.lessWalking + !!t.bike})` : ''}</summary>
       <div class="chips"><button class="chip" aria-pressed="${t.lessWalking}" data-act="opt" data-k="lessWalking">Moins de marche</button><button class="chip" aria-pressed="${t.wheelchair}" data-act="opt" data-k="wheelchair">Accès fauteuil</button></div>
+      <p class="soft" style="margin:10px 0 4px;padding:0">À vélo</p><div class="chips">${[['rental', 'Libre-service'], ['own', 'Mon vélo']].map(([k, v]) => `<button class="chip" aria-pressed="${t.bike === k}" data-act="bike" data-k="${k}">${icon('bike')}${v}</button>`).join('')}</div>
       <p class="soft" style="margin:10px 0 4px;padding:0">Éviter</p><div class="chips" style="margin-bottom:10px">${[['metro', 'Métro'], ['train', 'RER et train'], ['tram', 'Tram'], ['bus', 'Bus'], ['car', 'Car'], ['boat', 'Bateau']].map(([k, v]) => `<button class="chip" aria-pressed="${t.avoid.includes(k)}" data-act="avoid" data-k="${k}">${v}</button>`).join('')}</div></details><div id="results"></div>`;
     $('#when')?.addEventListener('change', (e) => { t.at = e.target.value; compute(live); });
     if (t.to) compute(live);
@@ -206,7 +227,7 @@ const VIEWS = {
 
   journey({ i }, live) {
     const j = state.journeys?.[i]; if (!j) { go('trip', {}, { replace: true }); return; }
-    setSheet(1); view.innerHTML = `${heading(`<h1>${time(j.departure)} – ${time(j.arrival)}</h1><p class="soft">${day(j.departure) ? `${day(j.departure)}, ` : ''}${mins(j.duration)}, ${mins(j.walking)} à pied</p>`)}
+    setSheet(1); view.innerHTML = `${heading(`<h1>${time(j.departure)} – ${time(j.arrival)}</h1><p class="soft">${day(j.departure) ? `${day(j.departure)}, ` : ''}${mins(j.duration)}${j.walking ? `, ${mins(j.walking)} à pied` : ''}${j.biking ? `, ${mins(j.biking)} à vélo` : ''}</p>`)}
       <div class="btns">${guide.active ? '' : '<button class="btn" data-act="start">Démarrer</button>'}<button class="btn alt" data-act="share">Partager l’arrivée</button></div>
       ${j.alerts.map((a) => `<p class="${a.severity}" style="margin-bottom:8px">${esc(alertTitle(a))}${a.kind === 'rider' ? ' (voyageurs)' : ''}</p>`).join('')}
       ${ribbon(j)}<div style="margin-top:20px">${stepsHtml(j)}</div>`;
@@ -265,12 +286,78 @@ const VIEWS = {
     setSheet(2); void live;
     const place = (k, n) => `<div class="row"><button class="grow" data-act="${favs[k] ? 'quick' : 'search'}" data-k="${k}" data-pick="${k}"><strong>${n}</strong><span class="soft clip">${favs[k] ? esc(favs[k].name) : 'Ajouter une adresse'}</span></button>${favs[k] ? `<button class="btn alt" data-act="search" data-pick="${k}">Modifier</button>` : ''}</div>`;
     view.innerHTML = `<div class="head"><h1 class="grow">Favoris</h1><button class="btn alt small" data-act="updates">Mises à jour${state.update?.state === 'available' ? '<i class="new" aria-label="nouvelle version disponible"></i>' : ''}</button></div>${place('home', 'Domicile')}${place('work', 'Travail')}
+      <h2>Trajets réguliers</h2>${commutes.map(named).map((c) => `<div class="row"><button class="grow" data-act="commute" data-id="${esc(c.id)}"><strong>${esc(c.from.name)} → ${esc(c.to.name)}</strong><span class="soft">${c.arr ? 'Arriver avant' : 'Partir après'} ${esc(c.at)}, ${daysText(c.days)}</span></button><button data-act="commuteon" data-id="${esc(c.id)}" role="switch" aria-checked="${c.on}" aria-label="Alerte de départ"><i class="switch"></i></button></div>`).join('') || '<p class="soft">Enregistrez un trajet du quotidien : votre téléphone vous dit quand partir, retards compris.</p>'}<div class="btns"><button class="btn alt" data-act="commute">Ajouter un trajet</button></div>
       <h2>Lignes</h2>${favs.lines.map((l) => `<button class="row" data-act="line" data-id="${esc(l.id)}" data-stop="${esc(l.stop || '')}">${badge(l)}<span class="grow"><strong>${esc(lineName(l))}</strong><span class="${lineState(l.id)[0]}">${esc(worst(l.id)?.title || lineState(l.id)[1])}</span></span></button>`).join('') || '<p class="soft">Ouvrez une ligne et touchez l’étoile pour être alerté de ses perturbations.</p>'}
       <h2>Arrêts</h2>${favs.stops.map((s) => `<button class="row" data-act="stop" data-id="${esc(s.id)}"><span class="grow"><strong>${esc(s.name)}</strong></span></button>`).join('') || '<p class="soft">Ouvrez un arrêt et touchez l’étoile pour le retrouver ici.</p>'}
       <h2>Réseaux</h2>${favNets().map((n) => `<button class="row" data-act="net" data-id="${esc(n.id)}">${netLogo(n)}<span class="grow"><strong>${esc(n.name)}</strong><span class="soft">${esc(netInfo(n))}</span></span></button>`).join('') || '<p class="soft">Ouvrez un réseau et touchez l’étoile pour l’épingler en haut de la liste.</p>'}
+      <button class="row" data-act="stats" style="margin-top:16px"><span class="grow"><strong>Ponctualité de mes lignes</strong><span class="soft">Les retards que vous avez réellement rencontrés.</span></span><span class="link">Voir</span></button>
       ${native?.setFavorites ? alarmHtml() : ''}
-      <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>`;
+      <p class="soft" style="margin-top:24px"><button class="link" data-act="welcome">Revoir la présentation</button></p>
+      <p class="soft" style="margin-top:10px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>`;
     current.redraw = () => VIEWS.favs(_, live);
+  },
+
+  /** Fiche horaire d'une ligne à un arrêt, ou premiers et derniers départs de toutes ses lignes. */
+  async times({ stop, line, date = serviceDate(), dir }, live) {
+    setSheet(2); drawStops([], () => {}); const l = line && (lineById(line) || favs.lines.find((x) => x.id === line) || state.known.get(line)); const title = l ? `<div class="badges" style="margin-bottom:6px">${badge(l)}</div><h1>Horaires</h1>` : '<h1>Premiers et derniers départs</h1>';
+    const dates = [...Array(7)].map((_, i) => serviceDate(i)); const label = (d, i) => (i ? (i === 1 ? 'Demain' : new Date(`${d}T12:00:00Z`).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', timeZone: 'UTC' })) : 'Aujourd’hui');
+    const top = (name) => `${heading(`${title}<p class="soft">${esc(name)}</p>`)}<div class="chips">${dates.map((d, i) => `<button class="chip" aria-pressed="${d === date}" data-act="time" data-date="${d}">${label(d, i)}</button>`).join('')}</div>`;
+    view.innerHTML = top('') + skeleton(6); let board; let dirs; let note = ''; let stops = (line && state.timeStops?.line === line && state.timeStops.list) || [];
+    try {
+      if (l && !stop) stop = (await api('line', { id: line }).catch(() => ({}))).stop;
+      if (l) { ({ board, dirs } = await api('timetable', { stop, line: l, date })); ({ stop } = board); } else board = await api('day', { stop, date });
+    } catch (e) { board = stop && await savedDay(stop, date); if (!live()) return; if (!board) { view.innerHTML = top('') + failure(e.message); return; } note = offlineNote(board); if (l) dirs = directionsOf(board, l.id); }
+    if (!live()) return; if (l && !stops.some((s) => s.id === stop)) stops = [{ id: stop, name: board.name }, ...stops.filter((s) => s.name !== board.name)];
+    const draw = () => {
+      const now = Date.now();
+      if (!l) {
+        for (const x of board.lines) state.known.set(x.id, x);
+        current.lasts = new Map(); const all = board.lines.map((x) => ({ x, d: directionsOf(board, x.id) })).sort((a, b) => ORDER.indexOf(a.x.mode) - ORDER.indexOf(b.x.mode) || a.x.code.localeCompare(b.x.code, 'fr', { numeric: true }));
+        view.innerHTML = top(board.name) + note + (all.map(({ x, d }) => `<div class="dep">${badge(x)}<div>${d.map((v) => {
+          const ok = v.rows.filter((r) => !r.cancelled); if (!ok.length) return ''; const end = ok.at(-1); const key = `${x.id}|${v.dir}|${date}`; const on = lasts.some((y) => y.key === key);
+          current.lasts.set(key, { key, stop, name: board.name, line: lineName(x), to: end.to, at: end.at, trip: end.trip });
+          return `<div class="row"><button class="grow" data-act="times" data-stop="${esc(stop)}" data-line="${esc(x.id)}"><strong>${esc(v.ends[0].name)}</strong><span class="soft">premier ${time(ok[0].at)}${end.to !== v.ends[0].name ? `, le dernier va à ${esc(end.to)}` : ''}</span></button><span class="endtime${end.at < now ? ' past' : ''}">${time(end.at)}</span>${native?.setFavorites && end.at - 31 * 60e3 > now ? `<button class="icon${on ? ' on' : ''}" style="margin-top:0" data-act="last" data-key="${esc(key)}" aria-pressed="${on}" aria-label="Me prévenir 30 minutes avant le dernier départ">${icon('bell')}</button>` : ''}</div>`;
+        }).join('')}</div></div>`).join('') || '<p class="empty">Aucun passage ce jour-là.</p>'); return;
+      }
+      const v = dirs.find((x) => x.dir === (current.params.dir ?? dir)) || dirs[0]; const next = v?.rows.find((r) => r.at >= now && !r.cancelled); const hours = new Map(); for (const r of v?.rows || []) { const h = time(r.at).slice(0, 2); (hours.get(h) || hours.set(h, []).get(h)).push(r); }
+      const ran = (v?.rows || []).filter((r) => !r.cancelled);
+      view.innerHTML = `${top(board.name)}${note}${stops.length > 1 ? `<label class="lab">Arrêt<select class="field" id="tstop">${stops.map((s) => `<option value="${esc(s.id)}"${s.id === stop ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
+        ${dirs.length ? `<div class="ways" role="group" aria-label="Sens">${dirs.map((x) => `<button aria-pressed="${x === v}" data-act="time" data-dir="${esc(x.dir)}"><small>${dirs.length === 2 ? (x === dirs[0] ? 'Aller' : 'Retour') : 'Sens'}</small>${esc(x.ends[0].name)}</button>`).join('')}</div>` : ''}
+        ${ran.length ? `<p class="soft" style="margin:10px 0">Premier ${time(ran[0].at)}, dernier ${time(ran.at(-1).at)}, ${ran.length} passage${ran.length > 1 ? 's' : ''}. Touchez une heure pour voir tous les arrêts du parcours.</p>
+        <div class="sheet-hours" style="--c:${esc(l.color)}">${[...hours].map(([h, list]) => `<div><b>${h}<small> h</small></b><span>${list.map((r) => `<button data-act="line" data-id="${esc(l.id)}" data-trip="${esc(r.trip)}" data-stop="${esc(stop)}" class="${r === next ? 'next' : r.at < now ? 'past' : ''}"${r.trip ? '' : ' disabled'} aria-label="${time(r.at)}${r.cancelled ? ', supprimé' : ''}, vers ${esc(r.to)}">${r.cancelled ? `<s>${time(r.at).slice(-2)}</s>` : time(r.at).slice(-2)}${r.mark ? `<sup>${r.mark}</sup>` : ''}</button>`).join('')}</span></div>`).join('')}</div>
+        ${v.ends.length > 1 ? `<p class="soft" style="margin-top:12px">${v.ends.slice(1, 27).map((e) => `<b>${e.mark}</b> : vers ${esc(e.name)}`).join('<br>')}</p>` : ''}${dirs.length === 1 ? '<p class="soft" style="margin-top:12px">À cet arrêt, un seul sens est desservi ce jour-là. Changez d’arrêt pour voir l’autre.</p>' : ''}` : '<p class="empty">Cette ligne ne passe pas à cet arrêt ce jour-là.</p>'}`;
+    };
+    current.redraw = draw; draw();
+    if (l && !note && stops.length < 2) { const r = await api('line', { id: line, stop }).catch(() => null); if (live() && r?.run) { const list = r.run.stops.filter((s) => s.id).map(({ id, name }) => ({ id, name })); state.timeStops = { line, list }; const same = list.find((s) => s.id === stop || s.name === board.name); stops = same ? list.map((s) => (s === same ? { ...s, id: stop } : s)) : [{ id: stop, name: board.name }, ...list]; draw(); } }
+  },
+
+  /** Trajet régulier : réglages de « Partez maintenant ». */
+  commute(_, live) {
+    setSheet(2); void live; const c = state.draft; if (!c) { go('favs', {}, { replace: true }); return; }
+    const draw = () => {
+      const chip = (k, v, on, t) => `<button class="chip" aria-pressed="${on}" data-act="commuteset" data-k="${k}" data-v="${v}">${t}</button>`;
+      view.innerHTML = `${heading('<h1>Trajet régulier</h1><p class="soft">Une notification vous dit quand partir, selon les horaires réels du jour.</p>')}
+        <div class="ends"><button class="row" data-act="search" data-pick="cfrom"><span>De</span><strong class="grow">${c.from ? esc(c.from.name) : '<span class="soft">Choisir le départ</span>'}</strong></button><button class="row" data-act="search" data-pick="cto"><span>À</span><strong class="grow">${c.to ? esc(c.to.name) : '<span class="soft">Choisir la destination</span>'}</strong></button><button class="icon swap" data-act="commuteset" data-k="swap" aria-label="Inverser">${icon('swap')}</button></div>
+        <div class="chips" style="margin-top:14px">${chip('arr', 1, c.arr, 'Arriver avant')}${chip('arr', 0, !c.arr, 'Partir après')}</div>
+        <label class="lab">Heure<input class="field" type="time" id="cat" value="${esc(c.at)}"></label>
+        <div class="days">${DAYS.map((d, i) => `<button class="chip" aria-pressed="${c.days.includes(i + 1)}" data-act="commuteset" data-k="day" data-v="${i + 1}" aria-label="${d}">${d[0]}</button>`).join('')}</div>
+        <p class="soft" style="margin:16px 0 6px">Me prévenir avant le départ</p><div class="chips">${[5, 10, 15, 20, 30].map((m) => chip('lead', m, c.lead === m, `${m} min`)).join('')}</div>
+        <div class="btns" style="margin-top:20px"><button class="btn" data-act="commutesave">Enregistrer</button>${c.id ? '<button class="btn alt" data-act="commutedel">Supprimer</button>' : ''}</div>
+        ${c.id && native?.testCommute ? `<div class="btns"><button class="btn alt" data-act="commutetest" data-id="${esc(c.id)}">Vérifier maintenant</button></div>` : ''}
+        ${native ? native.canNotify() ? '' : '<p class="delay">Les notifications de Voie Libre sont bloquées. Autorisez-les dans les réglages du téléphone.</p>' : '<p class="delay">Les notifications demandent l’application Android.</p>'}
+        <p class="soft">Vos options de trajet (marche, vélo, modes évités) sont reprises à l’enregistrement.</p>`;
+    };
+    current.redraw = draw; draw();
+  },
+
+  stats() {
+    setSheet(2); const s = summary();
+    const row = (x) => `<button class="row" data-act="line" data-id="${esc(x.line.id)}">${badge(x.line)}<span class="grow"><strong>${!x.known ? esc(lineName(x.line)) : x.share ? `En retard ${Math.round(x.share * 100)} % du temps` : 'Toujours à l’heure'}</strong><span class="soft">${x.known ? '' : 'Encore trop peu de passages : '}${x.count} passage${x.count > 1 ? 's' : ''} observé${x.count > 1 ? 's' : ''}${x.late ? `, ${x.mean} min de retard en moyenne` : ''}${x.cancelled ? `, ${x.cancelled} supprimé${x.cancelled > 1 ? 's' : ''}` : ''}</span>${x.known ? `<i class="gauge"><i style="width:${Math.round(x.share * 100)}%"></i></i>` : ''}</span></button>`;
+    view.innerHTML = `${heading('<h1>Ponctualité de mes lignes</h1><p class="soft">Sur 90 jours, d’après ce que votre téléphone a vu.</p>')}
+      ${s.rides ? `<p><b>${s.rides} trajet${s.rides > 1 ? 's' : ''} guidé${s.rides > 1 ? 's' : ''}</b> ces 30 derniers jours, ${mins(s.minutes * 60)} de transport.</p>` : ''}
+      ${s.lines.map(row).join('') || '<p class="empty">Rien pour l’instant. Ajoutez une ligne en favori ou utilisez le guidage : chaque passage affiché en temps réel sera compté.</p>'}
+      <p class="soft" style="margin-top:16px">Un passage compte en retard à partir de ${LATE} minutes, ou s’il est supprimé. Seuls les passages affichés quand l’application est ouverte sont observés : ce n’est pas une statistique officielle. Rien ne quitte votre téléphone.</p>
+      ${s.lines.length || s.rides ? '<div class="btns"><button class="btn alt" data-act="forget">Effacer l’historique</button></div>' : ''}`;
   },
 
   updates(_, live) {
@@ -307,7 +394,33 @@ function alarmHtml() {
     <div class="days">${DAYS.map((d, i) => `<button class="chip" aria-pressed="${alarm.days.includes(i + 1)}" data-act="alarmday" data-d="${i + 1}" aria-label="${d}">${d[0]}</button>`).join('')}</div>
     ${n ? `<div class="btns"><button class="btn alt" data-act="alarmtest">Vérifier maintenant</button></div>` : '<p class="delay" style="margin-top:10px">Ajoutez d’abord une ligne en favori : c’est elle qui sera surveillée.</p>'}
     ${native.canNotify() ? '' : '<p class="delay" style="margin-top:10px">Les notifications de Voie Libre sont bloquées. Autorisez-les dans les réglages du téléphone.</p>'}` : ''}
-    <button class="row" data-act="widget"><span class="grow"><strong>Widget des prochains départs</strong><span class="soft">Vos arrêts favoris sur l’écran d’accueil.</span></span><span class="link">Ajouter</span></button>`;
+    <button class="row" data-act="widget"><span class="grow"><strong>Widget des prochains départs</strong><span class="soft">Vos arrêts favoris sur l’écran d’accueil.</span></span><span class="link">Ajouter</span></button>
+    <button class="row" data-act="tripwidget"><span class="grow"><strong>Widget « Rentrer chez moi »</strong><span class="soft">L’heure d’arrivée au domicile et au travail en partant maintenant.</span></span><span class="link">Ajouter</span></button>`;
+}
+const daysText = (d) => (d.join() === '1,2,3,4,5' ? 'en semaine' : d.length === 7 ? 'tous les jours' : d.join() === '6,7' ? 'le week-end' : d.map((x) => DAYS[x - 1].slice(0, 3).toLowerCase()).join(', '));
+const saveCommutes = () => { store.set('commutes', commutes); shareFavs(); };
+async function saveCommute() {
+  const c = state.draft; if (!c.from || !c.to) { toast('Choisissez le départ et la destination.'); return; } if (!c.days.length) { toast('Choisissez au moins un jour.'); return; } if (dist(c.from, c.to) < 200) { toast('Le départ et la destination sont au même endroit.'); return; }
+  const btn = view.querySelector('[data-act=commutesave]'); btn.disabled = true; btn.textContent = 'Calcul du trajet…';
+  // La durée habituelle fixe l'heure de la première vérification
+  const params = { avoid: state.trip.avoid.join(), wheelchair: state.trip.wheelchair ? 1 : '', lessWalking: state.trip.lessWalking ? 1 : '', bike: state.trip.bike };
+  const t = new Date(); t.setHours(+c.at.slice(0, 2), +c.at.slice(3), 0, 0); do t.setDate(t.getDate() + 1); while (!c.days.includes(t.getDay() || 7));
+  const list = await api('journeys', { fromLat: c.from.lat, fromLon: c.from.lon, toLat: c.to.lat, toLon: c.to.lon, at: t.getTime(), arriveBy: c.arr ? 1 : '', ...params }).catch(() => []);
+  const best = list.find((j) => j.recommended); c.dur = best ? Math.ceil((c.arr ? t - best.departure : best.arrival - t) / 60e3) : Math.min(180, Math.round(20 + dist(c.from, c.to) / 400));
+  c.q = new URLSearchParams(Object.entries(planOptions(params)).filter(([, v]) => v != null)).toString(); c.id ||= Date.now().toString(36); c.on = true;
+  const i = commutes.findIndex((x) => x.id === c.id); if (i < 0) commutes.push(c); else commutes[i] = c; saveCommutes(); native?.askNotifications();
+  if (current.name === 'commute') back('favs'); toast(best ? `Enregistré. Trajet habituel : ${mins(best.duration)}, départ vers ${time(best.departure)}.` : 'Trajet enregistré.');
+}
+/* ---------- Première ouverture ---------- */
+function welcome(first) {
+  const d = $('#dialog'); const point = (i, t, x) => `<div class="row">${dot(i)}<span class="grow"><strong>${t}</strong><span class="soft">${x}</span></span></div>`;
+  d.innerHTML = `<div class="head"><h1 class="grow">Bienvenue dans Voie Libre</h1></div><p class="soft">Métro, RER, trains, trams, bus et cars partout en France, en temps réel.</p>
+    ${point('pin', 'Votre position', 'Elle sert à trouver les arrêts proches et à vous guider. Elle n’est envoyée que pour calculer vos trajets.')}
+    ${point('star', 'Les favoris', 'Touchez l’étoile d’une ligne, d’un arrêt ou d’un réseau. Vos arrêts favoris marchent aussi sans réseau.')}
+    ${point('bell', 'Les alertes', 'Dans Favoris : quand partir, lignes perturbées, et widgets pour l’écran d’accueil.')}
+    ${point('crowd', 'L’entraide', 'Le bouton Signaler prévient les autres voyageurs. Ces messages sont publics et anonymes.')}
+    <div class="btns"><button class="btn" data-act="closedlg">${first ? 'Commencer' : 'Fermer'}</button></div>`;
+  d.showModal(); return new Promise((r) => { d.addEventListener('close', r, { once: true }); });
 }
 const saveAlarm = () => { store.set('alarm', alarm); shareFavs(); current.redraw?.(); };
 // Logo du réseau ou, à défaut, ses initiales. Un logo plus récent que l'application est pris dans le dépôt.
@@ -324,28 +437,29 @@ async function compute(live) {
   if (!from) { box.innerHTML = '<p class="empty">Position inconnue. Autorisez la localisation ou choisissez un point de départ.</p>'; return; }
   if (t.when !== 'now' && !t.at) { box.innerHTML = '<p class="empty">Indiquez la date et l’heure.</p>'; return; }
   box.innerHTML = skeleton(4); const mine = (compute.n = (compute.n || 0) + 1);
-  const params = { avoid: t.avoid.join(), wheelchair: t.wheelchair ? 1 : '', lessWalking: t.lessWalking ? 1 : '' }; store.set('tripParams', params);
+  const params = { avoid: t.avoid.join(), wheelchair: t.wheelchair ? 1 : '', lessWalking: t.lessWalking ? 1 : '', bike: t.bike }; store.set('tripParams', params);
   try {
     const list = await api('journeys', { fromLat: from.lat, fromLon: from.lon, fromName: from.name, toLat: t.to.lat, toLon: t.to.lon, toName: t.to.name, at: t.when === 'now' ? '' : new Date(t.at).getTime(), arriveBy: t.when === 'arr' ? 1 : '', ...params });
     if (!live() || mine !== compute.n) return;
     state.journeys = list; state.dest = t.to;
     if (!list.length) { drawLines([]); box.innerHTML = '<p class="empty">Aucun trajet trouvé. Essayez une autre heure ou retirez une option.</p>'; return; }
     drawJourney(list.find((j) => j.recommended) || list[0]);
-    box.innerHTML = list.map((j, i) => {
+    const noBike = t.bike && !list.some((j) => j.biking);
+    box.innerHTML = (noBike ? `<p class="delay" style="margin-top:12px">${t.bike === 'rental' ? 'Aucun vélo en libre-service utile pour ce trajet, ou service des vélos indisponible. Voici les trajets sans vélo.' : 'Le vélo ne fait rien gagner sur ce trajet.'}</p>` : '') + list.map((j, i) => {
       const a = j.alerts[0];
-      return `<button class="journey" data-act="journey" data-i="${i}">${j.recommended && list.length > 1 ? '<span class="tag">Conseillé</span>' : ''}<div class="times"><span>${time(j.departure)} – ${time(j.arrival)}</span><span>${mins(j.duration)}</span></div>${ribbon(j)}<span class="soft">${j.transfers ? `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}` : 'Direct'}</span>${a ? `<span class="${a.severity} clip">${esc(alertTitle(a))}${j.alerts.length > 1 ? ` (+${j.alerts.length - 1})` : ''}</span>` : ''}</button>`;
+      return `<button class="journey" data-act="journey" data-i="${i}">${j.recommended && list.length > 1 ? '<span class="tag">Conseillé</span>' : ''}<div class="times"><span>${time(j.departure)} – ${time(j.arrival)}</span><span>${mins(j.duration)}</span></div>${ribbon(j)}<span class="soft">${j.transfers ? `${j.transfers} correspondance${j.transfers > 1 ? 's' : ''}` : j.sections.some((s) => s.line) ? 'Direct' : j.biking ? 'À vélo' : 'À pied'}</span>${a ? `<span class="${a.severity} clip">${esc(alertTitle(a))}${j.alerts.length > 1 ? ` (+${j.alerts.length - 1})` : ''}</span>` : ''}</button>`;
     }).join('');
   } catch (e) { if (live() && mine === compute.n) box.innerHTML = failure(e.message); }
 }
 /** Frise du trajet : chaque tronçon occupe la place de sa durée. */
-const ribbon = (j) => `<div class="ribbon">${j.sections.filter((s) => s.line || s.duration > 60).map((s) => (s.line ? `<span class="${esc(s.line.mode)}" style="flex-grow:${Math.round(s.duration)};--c:${esc(s.line.color)};--t:${esc(s.line.text)}" aria-label="${esc(lineName(s.line))}">${esc(s.line.code)}</span>` : s.type === 'walk' ? `<i style="flex-grow:${Math.round(s.duration)}" aria-label="${mins(s.duration)} à pied">${icon('walk')}${Math.round(s.duration / 60)}</i>` : `<i class="wait" style="flex-grow:${Math.round(s.duration)}"></i>`)).join('')}</div>`;
+const ribbon = (j) => `<div class="ribbon">${j.sections.filter((s) => s.line || s.duration > 60).map((s) => (s.line ? `<span class="${esc(s.line.mode)}" style="flex-grow:${Math.round(s.duration)};--c:${esc(s.line.color)};--t:${esc(s.line.text)}" aria-label="${esc(lineName(s.line))}">${esc(s.line.code)}</span>` : s.type !== 'wait' ? `<i${s.type === 'bike' ? ' class="bike"' : ''} style="flex-grow:${Math.round(s.duration)}" aria-label="${mins(s.duration)} à ${s.type === 'bike' ? 'vélo' : 'pied'}">${icon(s.type)}${Math.round(s.duration / 60)}</i>` : `<i class="wait" style="flex-grow:${Math.round(s.duration)}"></i>`)).join('')}</div>`;
 function stepsHtml(j) {
   return j.sections.filter((s) => s.type !== 'wait').map((s) => (s.line
     ? `<div class="step" style="--c:${esc(s.line.color)}"><b>${esc(s.from.name)}<span>${time(s.departure)}</span></b><div class="badges">${badge(s.line)}<span>vers ${esc(s.direction)}${s.platform ? `, voie ${esc(s.platform)}` : ''}</span></div>${s.delay > 1 ? `<span class="late">retard ${s.delay} min</span>` : ''}<details><summary>${s.stops.length - 1} arrêt${s.stops.length > 2 ? 's' : ''}, ${mins(s.duration)}</summary>${s.stops.slice(1).map((x) => `<div class="soft">${time(x.at)} ${esc(x.name)}</div>`).join('')}</details><b style="margin-top:4px">Descendre à ${esc(s.to.name)}<span>${time(s.arrival)}</span></b></div>`
-    : `<div class="step walk"><b>${esc(s.from?.name)}<span>${time(s.departure)}</span></b><span class="soft">Marcher ${mins(s.duration)} jusqu’à ${esc(s.to?.name)}</span></div>`)).join('') + `<div class="step" style="border-color:transparent;padding-bottom:0"><b>${esc(state.dest?.name)}<span>${time(j.arrival)}</span></b></div>`;
+    : s.type === 'bike' ? `<div class="step" style="--c:var(--green)"><b>${esc(s.from?.name)}<span>${time(s.departure)}</span></b><span class="soft">${s.brand ? `Prendre un vélo ${esc(s.brand)}, pédaler ${mins(s.duration)} et le rendre à ${esc(s.to?.name)}` : `Pédaler ${mins(s.duration)} jusqu’à ${esc(s.to?.name)}`}</span></div>` : `<div class="step walk"><b>${esc(s.from?.name)}<span>${time(s.departure)}</span></b><span class="soft">Marcher ${mins(s.duration)} jusqu’à ${esc(s.to?.name)}</span></div>`)).join('') + `<div class="step" style="border-color:transparent;padding-bottom:0"><b>${esc(state.dest?.name)}<span>${time(j.arrival)}</span></b></div>`;
 }
 function drawJourney(j) {
-  drawLines(j.sections.filter((s) => s.path?.length > 1).map((s) => ({ color: s.line?.color, path: s.path, walk: !s.line })));
+  drawLines(j.sections.filter((s) => s.path?.length > 1).map((s) => ({ color: s.line?.color || (s.type === 'bike' ? '#0c7a4a' : undefined), path: s.path, walk: s.type === 'walk' })));
   drawStops([], () => {}); fit(j.sections.flatMap((s) => s.path || []));
 }
 function pick(it) {
@@ -355,6 +469,7 @@ function pick(it) {
   const place = it.type === 'here' ? null : { type: it.type, id: it.id, name: it.name, lat: it.lat, lon: it.lon };
   if (place) store.set('recent', [place, ...store.get('recent', []).filter((x) => x.name !== place.name)].slice(0, 6));
   if (p === 'home' || p === 'work') { favs[p] = place; saveFavs(); back('favs'); return; }
+  if (p === 'cfrom' || p === 'cto') { if (place) state.draft[p.slice(1)] = spotOf(place); back('favs'); return; }
   if (p === 'any' && it.type === 'stop' && it.id) { go('stop', { id: it.id }, { replace: true }); return; }
   if (p === 'from') state.trip.from = place;
   else if (place) state.trip.to = place;
@@ -435,14 +550,24 @@ onVehicle((v) => go('line', { id: v.line.id, trip: v.id }));
 
 /* ---------- Actions ---------- */
 const toggle = (set, k) => (set.has(k) ? set.delete(k) : set.add(k));
-const saveTrip = () => { const { avoid, wheelchair, lessWalking } = state.trip; store.set('tripOptions', { avoid, wheelchair, lessWalking }); };
+const saveTrip = () => { const { avoid, wheelchair, lessWalking, bike } = state.trip; store.set('tripOptions', { avoid, wheelchair, lessWalking, bike }); };
 const refreshTrip = () => { const open = view.querySelector('details')?.open; show('trip', {}); if (open) view.querySelector('details').open = true; };
 const ACT = {
   back: () => back(), retry: () => { if (current.name === 'traffic') loadDisruptions(true); else show(current.name, current.params); },
   search: (d) => go('search', { pick: d.pick || 'any' }), pick: (d) => pick(current.items[d.i]),
   stop: (d) => go('stop', { id: d.id }), line: (d) => go('line', { id: d.id, trip: d.trip || undefined, stop: d.stop || undefined }), 
   mode: (d) => { toggle(state.modes, d.k); if (current.redraw && current.name === 'traffic') current.redraw(); else show(current.name, current.params); },
-  updates: () => go('updates'),
+  updates: () => go('updates'), stats: () => go('stats'), welcome: () => welcome(),
+  forget: () => { forget(); show('stats', {}); toast('Historique effacé.'); },
+  times: (d) => go('times', { stop: d.stop, line: d.line || undefined }),
+  time: (d) => { Object.assign(current.params, d.date ? { date: d.date } : { dir: d.dir }); history.replaceState({ ...history.state, params: current.params }, ''); if (d.date) show('times', current.params); else current.redraw(); },
+  last: (d) => { const k = d.key; const i = lasts.findIndex((x) => x.key === k); if (i >= 0) lasts.splice(i, 1); else { lasts.push(current.lasts.get(k)); native.askNotifications(); } store.set('lasts', lasts); shareFavs(); current.redraw(); toast(i < 0 ? 'Rappel prévu 30 minutes avant ce départ.' : 'Rappel annulé.'); },
+  commute: (d) => { const c = commutes.find((x) => x.id === d.id); state.draft = c ? structuredClone(c) : { id: '', from: spotOf(favs.home), to: spotOf(favs.work), arr: true, at: '09:00', days: [1, 2, 3, 4, 5], lead: 10, on: true }; go('commute'); },
+  commuteset: (d) => { const c = state.draft; if (d.k === 'day') { const s = new Set(c.days); toggle(s, +d.v); c.days = [...s].sort(); } else if (d.k === 'swap') [c.from, c.to] = [c.to, c.from]; else c[d.k] = d.k === 'lead' ? +d.v : d.v === '1'; current.redraw(); },
+  commuteon: (d) => { const c = commutes.find((x) => x.id === d.id); c.on = !c.on; if (c.on) native?.askNotifications(); saveCommutes(); current.redraw(); },
+  commutesave: saveCommute, commutedel: () => { commutes.splice(commutes.findIndex((x) => x.id === state.draft.id), 1); saveCommutes(); back('favs'); toast('Trajet supprimé.'); },
+  commutetest: (d) => { native.askNotifications(); native.testCommute(d.id); toast('Calcul en cours : la réponse arrive en notification.'); },
+  tripwidget: () => { if (!favs.home && !favs.work) { toast('Ajoutez d’abord votre domicile ou votre travail.'); return; } if (!native.addTripWidget()) toast('Appuyez longuement sur l’écran d’accueil, puis Widgets, puis Voie Libre.'); },
   checkapp: () => { state.update = { state: 'checking' }; if (current.name === 'updates') current.redraw?.(); native.checkUpdate(); },
   checkdata: async () => { state.syncing = true; current.redraw?.(); const ok = await refreshData(setLines, true).catch(() => false); state.syncing = false; toast(ok ? 'Lignes et réseaux à jour.' : 'Certaines données n’ont pas pu être mises à jour. Réessayez plus tard.'); if (current.name === 'updates') current.redraw?.(); },
   update: () => native.installUpdate(),
@@ -457,6 +582,7 @@ const ACT = {
   swap: () => { const t = state.trip; const me = state.home && { ...state.home, name: 'Ma position' }; [t.from, t.to] = [t.to, t.from || me]; refreshTrip(); },
   when: (d) => { state.trip.when = d.k; if (d.k !== 'now' && !state.trip.at) { const n = new Date(Date.now() + 15 * 60e3); state.trip.at = new Date(n - n.getTimezoneOffset() * 60e3).toISOString().slice(0, 16); } refreshTrip(); },
   opt: (d) => { state.trip[d.k] = !state.trip[d.k]; saveTrip(); refreshTrip(); },
+  bike: (d) => { state.trip.bike = state.trip.bike === d.k ? '' : d.k; saveTrip(); refreshTrip(); },
   avoid: (d) => { const s = new Set(state.trip.avoid); toggle(s, d.k); state.trip.avoid = [...s]; saveTrip(); refreshTrip(); },
   quick: (d) => { state.trip.to = favs[d.k]; state.trip.from = null; if (current.name === 'trip') refreshTrip(); else go('trip'); },
   journey: (d) => go('journey', { i: +d.i }),
@@ -467,7 +593,7 @@ const ACT = {
   alarmtest: () => { native.askNotifications(); native.testAlarm(); toast('Vérification en cours : la réponse arrive en notification.'); },
   widget: () => { if (!favs.stops.length) { toast('Ajoutez d’abord un arrêt en favori : le widget affichera ses départs.'); return; } if (!native.addWidget()) toast('Appuyez longuement sur l’écran d’accueil, puis Widgets, puis Voie Libre.'); },
 };
-document.addEventListener('change', (e) => { if (e.target.id === 'alarmat' && e.target.value) { alarm.at = e.target.value; store.set('alarm', alarm); shareFavs(); } if (e.target.id === 'dir') { const trip = e.target.value; e.target.blur(); go('line', { id: current.line.id, stop: current.line.stop, trip }, { replace: true }); }; });
+document.addEventListener('change', (e) => { if (e.target.id === 'cat' && e.target.value) state.draft.at = e.target.value; if (e.target.id === 'tstop') go('times', { ...current.params, stop: e.target.value, dir: undefined }, { replace: true }); if (e.target.id === 'alarmat' && e.target.value) { alarm.at = e.target.value; store.set('alarm', alarm); shareFavs(); } if (e.target.id === 'dir') { const trip = e.target.value; e.target.blur(); go('line', { id: current.line.id, stop: current.line.stop, trip }, { replace: true }); }; });
 document.addEventListener('click', (e) => {
   const gd = e.target.closest('[data-guide]'); if (gd) { guideAct(gd.dataset.guide); return; }
   const tab = e.target.closest('[data-tab]'); if (tab) { go(tab.dataset.tab); return; }
@@ -480,6 +606,7 @@ guide.hooks.change = () => { follow(!!guide.active); if (guide.active) drawJourn
 const usable = (p) => (inFrance(p) ? { lat: p.lat, lon: p.lon } : null);
 gps.listeners.add((p) => {
   const ok = p && usable(p); const first = ok && !state.home;
+  if (ok && native?.setPosition && Date.now() - (state.told || 0) > 60e3) { state.told = Date.now(); native.setPosition(ok.lat, ok.lon); }
   // On ne recharge « Autour » qu'après un vrai déplacement
   if (ok && (first || dist(state.home, ok) > 150)) {
     if (dist(here(), ok) > 100e3) { forgetAlerts(); state.disruptions = []; loadDisruptions.swept = false; }
@@ -493,15 +620,16 @@ setInterval(() => { if (!document.hidden) loadDisruptions(current?.name === 'tra
 history.replaceState({ name: 'around', params: {}, depth: 0 }, '');
 await loadTables(setLines).catch(() => toast('Référentiel des lignes illisible : couleurs approximatives.'));
 // On rouvre là où on était, sinon on laisse au GPS le temps de répondre avant de se rabattre sur Paris
-state.home = store.get('home', null); if (state.home) setPlace(state.home); startGps();
+state.home = store.get('home', null); if (state.home) setPlace(state.home);
+if (!state.home && !store.get('welcome', 0)) { await welcome(true); } store.set('welcome', 1); startGps(); // on explique avant de demander la position
 const directory = loadDirectory().catch(() => toast('Annuaire des réseaux illisible.')); void directory;
 if (!state.home) await Promise.race([new Promise((r) => { gps.listeners.add(r); }), new Promise((r) => { setTimeout(r, 2500); })]);
 show('around', {}); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
 /* Ouvert depuis le widget ou l'alerte du matin : on va droit à l'écran concerné */
 window.vlAllowed = () => { if (current?.name === 'favs') current.redraw?.(); };
-window.vlOpen = () => { const t = String(native?.opened?.() || ''); if (t === 'traffic') go('traffic'); else if (t.startsWith('stop:')) go('stop', { id: t.slice(5) }); };
+window.vlOpen = () => { const t = String(native?.opened?.() || ''); if (t === 'traffic') go('traffic'); else if (t === 'go:home' || t === 'go:work') { if (favs[t.slice(3)]) ACT.quick({ k: t.slice(3) }); } else if (t.startsWith('commute:')) { const c = commutes.find((x) => x.id === t.slice(8)); if (c) { Object.assign(state.trip, { to: { type: 'place', id: null, ...c.to }, from: null, when: 'now' }); if (current.name === 'trip') refreshTrip(); else go('trip'); } } else if (t.startsWith('stop:')) go('stop', { id: t.slice(5) }); };
 shareFavs(); window.vlOpen();
 connect(lineById, setReports);
-setTimeout(loadDisruptions, 4000); setTimeout(() => native?.checkUpdate(), 6000);
+setTimeout(saveDays, 15000); setTimeout(loadDisruptions, 4000); setTimeout(() => native?.checkUpdate(), 6000);
 /* Données : une actualisation par semaine, puis les lignes nouvelles autour de soi */
 setTimeout(async () => { await directory; await refreshData(setLines).catch(() => {}); if (state.home) await discover(state.home).catch(() => {}); }, 9000);

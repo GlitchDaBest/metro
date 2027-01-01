@@ -1,13 +1,22 @@
 /* Annuaire des réseaux français et de leurs lignes (networks.json, construit par tools/networks.py et complété par sync.js). */
-import { dist } from './core.js';
+import { dist, inkOn, store } from './core.js';
 const ids = new Map(); const lists = new Map(); let nets = []; let feedNames = new Set(); let dropped = new Set();
 export const plainText = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+/* Couleur d'une ligne : celle de l'annuaire, sinon celle vue dans l'API, sinon celle du logo de son réseau. */
+const GREY = '4b5563'; const isHex = (c) => /^[0-9a-f]{6}$/i.test(c || ''); let learned = null; const seenColors = () => (learned ||= store.get('colors', {}));
+function paint(id, color, text, net) { const c = isHex(color) && color !== GREY ? [color, isHex(text) ? text : inkOn(color)] : seenColors()[id] || (net.color ? [net.color, inkOn(net.color)] : [GREY, 'ffffff']); return { color: `#${c[0]}`, text: `#${c[1]}` }; }
+/** Retient la vraie couleur d'une ligne que l'annuaire ne connaissait pas. */
+export function learnColor(id, color, text) {
+  const l = ids.get(id); const all = seenColors(); if (!l || l.exact || all[id] || !isHex(color) || color.toLowerCase() === GREY) return;
+  const c = color.toLowerCase(); all[id] = [c, isHex(text) && text.toLowerCase() !== c ? text.toLowerCase() : inkOn(c)]; l.color = `#${all[id][0]}`; l.text = `#${all[id][1]}`;
+  const k = Object.keys(all); if (k.length > 2000) delete all[k[0]]; store.set('colors', all);
+}
 export function setNetworks({ feeds, nets: raw, dropped: out = {} }) {
   ids.clear(); lists.clear(); feedNames = new Set([...feeds, ...Object.keys(out)]); dropped = new Set(Object.entries(out).flatMap(([f, list]) => list.map((id) => `${f}_${id}`)));
-  nets = raw.map(([name, region, city, lat, lon, rows, words, logo], i) => {
-    const net = { id: String(i), name, region, city, lat, lon, logo: /^[0-9a-f]{12}\.(webp|svg)$/.test(logo) ? logo : '', count: rows.length, key: plainText(`${name} ${city} ${region} ${words}`), modes: [...new Set(rows.map((r) => r[4]))] };
-    const lines = rows.map(([f, route, code, long, mode, color, text, stops]) => ({ id: `${feeds[f]}_${route}`, code, name: long, mode, color: `#${/^[0-9a-f]{6}$/.test(color) ? color : '4b5563'}`, text: `#${/^[0-9a-f]{6}$/.test(text) ? text : 'ffffff'}`, stops: stops.map((s) => (s[0] === '@' ? s : `${feeds[f]}_${s}`)), net }));
+  nets = raw.map(([name, region, city, lat, lon, rows, words, logo, tint], i) => {
+    const net = { id: String(i), name, region, city, lat, lon, color: isHex(tint) ? tint : '', logo: /^[0-9a-f]{12}\.(webp|svg)$/.test(logo) ? logo : '', count: rows.length, key: plainText(`${name} ${city} ${region} ${words}`), modes: [...new Set(rows.map((r) => r[4]))] };
+    const lines = rows.map(([f, route, code, long, mode, color, text, stops]) => ({ id: `${feeds[f]}_${route}`, code, name: long, mode, exact: isHex(color) && color !== GREY, ...paint(`${feeds[f]}_${route}`, color, text, net), stops: stops.map((s) => (s[0] === '@' ? s : `${feeds[f]}_${s}`)), net }));
     for (const l of lines) ids.set(l.id, l); lists.set(net.id, lines); return net;
   });
 }
@@ -26,7 +35,7 @@ export function addLines(found, titles = {}) {
       net = nets.find((n) => n.id === `+${feed}`) || { id: `+${feed}`, name, region: from?.region || '', city: from?.city || '', lat: fresh[0].lat, lon: fresh[0].lon, count: 0, key: plainText(`${name} ${from?.city || ''} ${from?.region || ''}`), modes: [] };
       if (!nets.includes(net)) { nets.push(net); lists.set(net.id, []); }
     }
-    for (const l of fresh) { const line = { id: l.id, code: l.code, name: l.name, mode: l.mode, color: '#4b5563', text: '#ffffff', stops: l.stops, net }; ids.set(l.id, line); lists.get(net.id).push(line); net.count++; added.push(l); }
+    for (const l of fresh) { const line = { id: l.id, code: l.code, name: l.name, mode: l.mode, ...paint(l.id, '', '', net), stops: l.stops, net }; ids.set(l.id, line); lists.get(net.id).push(line); net.count++; added.push(l); }
   }
   return added;
 }

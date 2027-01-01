@@ -28,7 +28,7 @@ public final class Morning extends BroadcastReceiver {
 
     @Override public void onReceive(Context c, Intent i) {
         String action = i.getAction() == null ? "" : i.getAction(); int attempt = i.getIntExtra(TRY, 0); boolean test = TEST.equals(action);
-        if (!test && !CHECK.equals(action)) { schedule(c); DeparturesWidget.update(c); return; } // téléphone redémarré, heure changée ou application mise à jour
+        if (!test && !CHECK.equals(action)) { schedule(c); Leave.schedule(c); DeparturesWidget.update(c); return; } // téléphone redémarré, heure changée ou application mise à jour
         if (!test) { if (!on(c)) return; schedule(c); }
         PendingResult done = goAsync();
         new Thread(() -> { try { check(c, test, attempt); } catch (RuntimeException e) { Log.e("VoieLibre", "Alerte", e); } finally { if (done != null) done.finish(); } }).start();
@@ -61,7 +61,7 @@ public final class Morning extends BroadcastReceiver {
         long next = a != null && a.optBoolean("on") ? next(System.currentTimeMillis(), TimeZone.getDefault(), Live.text(a, "at"), a.optJSONArray("days")) : 0;
         if (next > 0) at(c, next, 0); else { PendingIntent p = intent(c, 0); c.getSystemService(AlarmManager.class).cancel(p); }
     }
-    private static void at(Context c, long time, int attempt) { c.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent(c, attempt)); }
+    private static void at(Context c, long time, int attempt) { Alerts.wake(c, time, intent(c, attempt)); }
     private static PendingIntent intent(Context c, int attempt) {
         return PendingIntent.getBroadcast(c, attempt == 0 ? 10 : 11, new Intent(c, Morning.class).setAction(CHECK).putExtra(TRY, attempt), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }

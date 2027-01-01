@@ -2,7 +2,7 @@
 """Ajoute à www/networks.json le logo de chaque réseau, pris au catalogue national transport.data.gouv.fr, et l'enregistre dans www/logos.
 À lancer après tools/networks.py (demande Pillow). Usage : python3 tools/logos.py [dossier de cache]
 Le catalogue donne le logo du réseau ou, à défaut, celui de la collectivité qui l'organise. Les agrégateurs, éditeurs de logiciels et portails open data sont écartés."""
-import hashlib, html, io, json, math, os, re, sys, time, unicodedata, urllib.error, urllib.request
+import colorsys, hashlib, html, io, json, math, os, re, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageChops, PngImagePlugin
@@ -17,11 +17,14 @@ BY_PUBLISHER = {'Oùra': None, 'Zenbus': None, 'JVMALIN': None, 'Nouvelle-Aquita
                 "Oise Mobilité - Syndicat mixte des transports collectifs de l'Oise": None, 'Fluo Grand Est': 'Fluo', 'Région Bretagne': 'BreizhGo', 'Région des Pays de la Loire': 'Aléop', 'Région Occitanie': 'liO'}
 WRONG = {'Irigo', 'Tam', 'TUC', 'Move', 'Pybus', 'Le TACO', 'Nosbus', "REZO'BUS", 'Herault Transport', 'Trains régionaux ZOU ! - exploités par Transdev'}  # portail open data, capture d'écran, exploitant
 DIRECT = {'TCL Lyon': 'horaires-theoriques-du-reseau-transports-en-commun-lyonnais', 'BlaBlaCar Bus': 'blablacar-bus-horaires-theoriques-et-temps-reel-du-reseau-europeen', 'FlixBus et FlixTrain': 'flixbus-horaires-theoriques-du-reseau-europeen-1', 'TWISTO': 'caen-la-mer-reseau-twisto-gtfs-siri-3'}
+# Absents du catalogue, trouvés sur Wikidata (propriété P154) : (réseau, ville) -> fichier de Wikimedia Commons
+COMMONS = {('Rémi', ''): 'Logo Réseau Mobilité Interurbaine.png', ('Oléane', "Les Sables-d'Olonne"): "Logotype d'Oléane Mobilités.svg", ('Linead', 'Dreux'): 'Logo du réseau Linéad.png', ('TUC', 'Cambrai'): 'LogoTUCCambresis.jpg',
+           ('STAR', 'Roanne'): 'Logo-star-roanne-2021.png', ('ROANNE - Star', 'Roanne'): 'Logo-star-roanne-2021.png', ('Transmanche Ferries', 'Dieppe'): 'Transmanche ferries logo.svg'}
 IDF = 'reseau-urbain-et-interurbain-dile-de-france-mobilites'
 
 
 def get(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'VoieLibre'}), timeout=40).read(10_000_000)
+    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'VoieLibre/1.9 (open source transit app)'}), timeout=40).read(10_000_000)
 
 
 def kept(name, make):
@@ -69,6 +72,20 @@ def thumb(data):
     o = io.BytesIO(); tile.save(o, 'WEBP', quality=82, method=6); return o.getvalue()
 
 
+def tint(data, ext):
+    """Couleur dominante du logo : elle habille les lignes dont le réseau ne publie pas la couleur."""
+    if ext == 'svg': px = [tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) for h in re.findall(r'#([0-9a-fA-F]{6})\b', data.decode('utf-8', 'ignore'))]; total = 0
+    else: im = Image.open(io.BytesIO(data)).convert('RGB').resize((84, 60)); b = im.tobytes(); px = list(zip(b[::3], b[1::3], b[2::3])); total = len(px)
+    bins = {}
+    for p in px:
+        h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in p))
+        if s > 0.3 and 0.12 < l < 0.82: bins.setdefault(int(h * 18 + 0.5) % 18, []).append(p)
+    if not bins: return ''
+    best = max(bins.values(), key=len)
+    if len(best) < total * 0.015: return ''
+    return '%02x%02x%02x' % tuple(sorted(c)[len(c) // 2] for c in zip(*best))
+
+
 def core(name):
     """« RIOM - RLV Mobilités », « VITALIS (Grand Poitiers) » -> le nom du réseau seul."""
     s = re.sub(r'\(.*?\)', '', name.split(' - ')[-1]); s = unicodedata.normalize('NFD', s).encode('ascii', 'ignore').decode().lower()
@@ -88,7 +105,8 @@ if __name__ == '__main__':
     want = []
     for n in book['nets']:
         d = feed.get(book['feeds'][Counter(l[0] for l in n[5]).most_common(1)[0][0]]); url = None
-        if n[0] in DIRECT: url = logos.get(DIRECT[n[0]])
+        if (n[0], n[2]) in COMMONS: url = 'https://commons.wikimedia.org/wiki/Special:FilePath/' + urllib.parse.quote(COMMONS[n[0], n[2]]) + '?width=250'  # taille de miniature admise par Wikimedia
+        elif n[0] in DIRECT: url = logos.get(DIRECT[n[0]])
         elif n[0].startswith('REGION - cars Région'): url = region
         elif d and n[0] not in WRONG:
             url = logos[d['slug']]; rule = BY_PUBLISHER.get(d['publisher']['name'], '')
@@ -101,17 +119,17 @@ if __name__ == '__main__':
     idf = logos[IDF]; urls = sorted({u for u in want if u} | {idf})
     with ThreadPoolExecutor(5) as p: raw = dict(zip(urls, p.map(image, urls)))
     for f in os.listdir(OUT): os.remove(os.path.join(OUT, f))
-    files, failed = {}, []
+    files, colors, failed = {}, {}, []
     for u, (name, data) in raw.items():
         try:
             if data and data.lstrip()[:5] in (b'<?xml', b'<svg ') and len(data) < 60_000: ext, body = 'svg', data
             else: ext, body = 'webp', thumb(data) if data else None
         except (OSError, SyntaxError, ValueError) as e: body = None
         if not body: failed.append(u); continue
-        files[u] = f'{name}.{ext}'
+        files[u] = f'{name}.{ext}'; colors[u] = tint(body, ext)
         with open(os.path.join(OUT, files[u]), 'wb') as f: f.write(body)
     if idf in files: ext = files[idf].split('.')[1]; os.replace(os.path.join(OUT, files[idf]), os.path.join(OUT, 'idf.' + ext))
-    for n, u in zip(book['nets'], want): n[7:] = [files[u]] if u in files and u != idf else []
+    for n, u in zip(book['nets'], want): n[7:] = [files[u], colors[u]] if u in files and u != idf else []
     book['built'] = int(time.time())
     with open(DIR, 'w', encoding='utf-8') as f: json.dump(book, f, ensure_ascii=False, separators=(',', ':'))
     print(sum(len(n) > 7 for n in book['nets']), 'réseaux avec logo sur', len(book['nets']), '|', len(files), 'images,', sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT)) // 1000, 'Ko | illisibles :', failed)

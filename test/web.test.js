@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { annotate, bikesOf, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
+import { annotate, bikesOf, boardOf, currentPart, concerns, decode, departure, departuresFrom, directionsOf, isActive, journeyOf, lastOf, lineById, lineOf, planOptions, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
 import { mapStyle } from '../www/mapstyle.js';
 import { feedTitles, gpsFeeds, idfTable, routesToLines } from '../www/sync.js';
 import { addLines, find, linesOf, netKey, network, networkByKey, networkLine, setNetworks } from '../www/networks.js';
-import { inFrance, setPlace, time } from '../www/core.js';
+import { atLocal, inFrance, inkOn, serviceDate, setPlace, time } from '../www/core.js';
+import { forget, observe, rode, summary } from '../www/stats.js';
 import { address, decodeFeed, setFeeds, shortId, split } from '../www/fleet.js';
 
 setLines(JSON.parse(readFileSync(new URL('../www/lines.json', import.meta.url))));
@@ -140,4 +141,42 @@ test('vélos : stations, vélos isolés, trottinettes et emplacements vides éca
 });
 test('réseaux favoris : retrouvés même si l’annuaire change d’ordre', () => {
   const k = netKey(network('3')); assert.equal(networkByKey(k).name, network('3').name); setNetworks({ ...directoryFile, nets: [...directoryFile.nets].reverse() }); assert.equal(netKey(networkByKey(k)), k); setNetworks(directoryFile); assert.equal(networkByKey('Inconnu|'), null);
+});
+
+/* ---------- 1.9 ---------- */
+const passage = (at, dir, to, more = {}, place = {}) => ({ mode: 'SUBWAY', routeId: 'fr-x_1', displayName: '1', directionId: dir, headsign: to, tripTo: { name: to }, tripId: `t${at}${to}`, place: { name: 'Centre', departure: new Date(at).toISOString(), scheduledDeparture: new Date(at).toISOString(), ...place }, ...more });
+test('jour de service : de 4 h à 4 h, changements d’heure compris', () => {
+  setPlace({ lat: 48.85, lon: 2.34 });
+  assert.equal(serviceDate(0, Date.parse('2027-01-02T00:50:00Z')), '2027-01-01'); assert.equal(serviceDate(1, Date.parse('2027-01-02T00:50:00Z')), '2027-01-02'); assert.equal(serviceDate(0, Date.parse('2027-01-02T03:30:00Z')), '2027-01-02');
+  assert.equal(new Date(atLocal('2027-01-05', 4)).toISOString(), '2027-01-05T03:00:00.000Z'); assert.equal(new Date(atLocal('2027-07-05', 4)).toISOString(), '2027-07-05T02:00:00.000Z');
+  assert.equal((atLocal('2027-03-28', 4) - atLocal('2027-03-27', 4)) / 3600e3, 23);
+  setPlace({ lat: -21.1, lon: 55.5 }); assert.equal(new Date(atLocal('2027-01-05', 4)).toISOString(), '2027-01-05T00:00:00.000Z'); setPlace({ lat: 48.85, lon: 2.34 });
+});
+test('fiche horaire : deux sens, branches, doublons et terminus', () => {
+  const from = atLocal('2027-01-05', 4); const to = from + 864e5; const h = (x) => from + x * 3600e3;
+  const b = boardOf({ place: { name: 'Centre', lat: 48, lon: 2 }, stopTimes: [passage(h(2), '0', 'Nord'), passage(h(2), '0', 'Nord'), passage(h(1), '0', 'Nord'), passage(h(3), '0', 'Est'), passage(h(20.5), '0', 'Est'), passage(h(1.5), '1', 'Sud'), passage(h(4), '1', 'Centre', {}, { pickupType: 'NOT_ALLOWED' }), passage(h(25), '1', 'Sud'), passage(h(5), '1', 'Sud', { cancelled: true })] }, { from, to }, 's1');
+  const d = directionsOf(b, 'fr-x_1'); assert.deepEqual(d.map((x) => [x.dir, x.rows.length, x.ends.map((e) => e.name + e.mark)]), [['0', 4, ['Nord', 'Esta']], ['1', 2, ['Sud']]]);
+  assert.deepEqual(d[0].rows.map((r) => r.mark), ['', '', 'a', 'a']); assert.ok(d[1].rows[1].cancelled);
+  const last = lastOf(b); assert.equal(last.get('fr-x_1|Nord').at, h(2)); assert.equal(last.get('fr-x_1|Sud').at, h(1.5), 'un passage supprimé n’est pas le dernier');
+  const off = departuresFrom(b, h(2.5)); assert.deepEqual(off.departures.map((x) => [x.destination, x.realtime]), [['Est', false], ['Sud', false], ['Est', false]]); assert.equal(off.stop.name, 'Centre');
+  const blind = boardOf({ stopTimes: [passage(h(1), undefined, 'A'), passage(h(2), undefined, 'B')] }, { from, to }, 's'); assert.equal(directionsOf(blind, 'fr-x_1').length, 2, 'sans sens publié, un sens par terminus');
+});
+test('vélo et transports dans un même trajet', () => {
+  const leg = (mode, a, b, more) => ({ mode, startTime: `2027-01-05T08:${a}:00Z`, endTime: `2027-01-05T08:${b}:00Z`, from: { name: 'START', lat: 48, lon: 2 }, to: { name: 'END', lat: 48, lon: 2 }, legGeometry: { points: '', precision: 6 }, ...more });
+  const j = journeyOf({ startTime: '2027-01-05T08:00:00Z', endTime: '2027-01-05T08:30:00Z', duration: 1800, legs: [leg('WALK', '00', '02'), leg('RENTAL', '02', '10', { rental: { systemName: 'Paris', fromStationName: 'Rivoli', toStationName: 'Gare' } }), leg('SUBWAY', '12', '30', { routeId: 'x', displayName: '4', tripId: 't' })] }, 'Ici', 'Là');
+  assert.deepEqual(j.sections.map((s) => s.type), ['walk', 'bike', 'transit']); assert.equal(j.biking, 480); assert.equal(j.walking, 120); assert.equal(j.sections[1].brand, 'Vélib’'); assert.equal(j.sections[1].to.name, 'Gare'); assert.equal(j.transfers, 0);
+  assert.equal(planOptions({ bike: 'rental' }).preTransitRentalFormFactors, 'BICYCLE'); assert.equal(planOptions({ bike: 'own' }).postTransitModes, undefined); assert.equal(planOptions({}).preTransitModes, undefined);
+});
+test('ponctualité : un passage compté une fois, avec son dernier retard', () => {
+  const mem = new Map(); globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) }; const now = Date.parse('2027-01-05T08:00:00Z'); const line = { id: 'L', code: '4', mode: 'metro' }; const dep = (trip, delay, more) => ({ line, trip, at: now + 120e3, delay, realtime: true, cancelled: false, ...more });
+  observe([dep('a', 2), dep('b', 0), dep('loin', 9, { at: now + 3600e3 }), dep('theo', null, { realtime: false })], new Set(['L']), now); observe([dep('a', 12)], new Set(), now); observe([dep('autre', 20, { line: { id: 'Z', code: 'Z', mode: 'bus' } })], new Set(['L']), now);
+  let s = summary(now); assert.equal(s.lines.length, 1); assert.deepEqual([s.lines[0].count, s.lines[0].late, s.lines[0].mean, s.lines[0].known], [2, 1, 12, false]);
+  observe([dep('c', 0), dep('d', null, { realtime: false, cancelled: true }), dep('e', 0)], new Set(['L']), now); s = summary(now); assert.equal(s.lines[0].share, 0.4); assert.equal(s.lines[0].cancelled, 1); assert.ok(s.lines[0].known);
+  rode({ duration: 1500, sections: [{ line }, {}] }, now); assert.deepEqual([summary(now).rides, summary(now).minutes], [1, 25]); assert.equal(summary(now + 100 * 864e5).rides, 0); forget(); assert.equal(summary(now).lines.length, 0); delete globalThis.localStorage;
+});
+test('couleurs : annuaire, puis API, puis logo du réseau', () => {
+  setNetworks({ built: 1, feeds: ['fr-a'], nets: [['Net', 'R', 'V', 48, 2, [['0', '1', '1', '', 'bus', 'ff0000', 'ffffff', ['s']], ['0', '2', '2', '', 'bus', '4b5563', 'ffffff', ['s']]], '', '', 'ffe000']] });
+  assert.equal(networkLine('fr-a_1').color, '#ff0000'); assert.deepEqual([networkLine('fr-a_2').color, networkLine('fr-a_2').text], ['#ffe000', '#101730']);
+  assert.equal(lineOf({ mode: 'BUS', routeId: 'fr-a_2', displayName: '2' }).color, '#ffe000'); lineOf({ mode: 'BUS', routeId: 'fr-a_2', displayName: '2', routeColor: '00AA44', routeTextColor: 'FFFFFF' }); assert.equal(networkLine('fr-a_2').color, '#00aa44');
+  lineOf({ mode: 'BUS', routeId: 'fr-a_1', displayName: '1', routeColor: '000000' }); assert.equal(networkLine('fr-a_1').color, '#ff0000'); assert.equal(inkOn('12296b'), 'ffffff'); setNetworks(directoryFile);
 });

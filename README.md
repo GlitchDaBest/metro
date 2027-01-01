@@ -26,11 +26,11 @@ Les contrôleurs ne peuvent pas être signalés : diffuser leur présence est pu
 
 ## Organisation
 
-- `www/` : l'interface (HTML, CSS, JavaScript sans dépendance à compiler). `data.js` parle à Transitous, `reports.js` gère les signalements, `guide.js` le guidage.
-- `app/` : l'application Android. `MainActivity` affiche l'interface embarquée, `RideService` prévient avant l'arrêt de descente même écran éteint.
+- `www/` : l'interface (HTML, CSS, JavaScript sans dépendance à compiler). `data.js` parle à Transitous, `reports.js` gère les signalements, `guide.js` le guidage, `stats.js` la ponctualité vécue, gardée sur le téléphone.
+- `app/` : l'application Android. `MainActivity` affiche l'interface embarquée, `RideService` prévient avant l'arrêt de descente même écran éteint. `Leave` dit quand partir pour les trajets réguliers et rappelle le dernier départ, `Morning` surveille les lignes favorites, `DeparturesWidget` et `TripWidget` sont les widgets.
 - `tools/lines.mjs` : met à jour `www/lines.json`. `tools/gps.mjs` : met à jour la liste des réseaux avec GPS. `python3 tools/networks.py` : met à jour l'annuaire des réseaux et de leurs lignes (`www/networks.json`), à relancer à chaque rentrée, puis `python3 tools/logos.py` (demande Pillow) : remet les logos des réseaux (`www/logos/`).
 
-Les logos viennent du catalogue transport.data.gouv.fr. Ils restent la propriété des réseaux et ne servent qu'à les identifier ; ils ne sont pas couverts par la licence du code.
+Les logos viennent du catalogue transport.data.gouv.fr. Leur couleur dominante habille les lignes dont le réseau ne publie pas la couleur. Ils restent la propriété des réseaux et ne servent qu'à les identifier ; ils ne sont pas couverts par la licence du code.
 
 ## Mises à jour
 

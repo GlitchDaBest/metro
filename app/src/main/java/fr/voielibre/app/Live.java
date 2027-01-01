@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 
 /** Passages et perturbations pour le widget et l'alerte du matin, sans ouvrir l'interface. Mêmes règles que www/data.js. */
 final class Live {
-    static String api = "https://api.transitous.org/api/v5/stoptimes"; // remplacée dans les tests
+    static String api = "https://api.transitous.org/api/"; // remplacée dans les tests
     private static final String IDFM = "fr-reseau-urbain-et-interurbain-dile-de-france-mobilites_";
     private static final Pattern TRAIN = Pattern.compile("^(TER|TGV|OUIGO|INTERCIT[EÉ]S|NOMAD|TRAIN)\\b.*\\d{2,}", Pattern.CASE_INSENSITIVE);
     private static final Pattern TITLE = Pattern.compile("^(?:métro|metro|rer|bus|tram(?:way)?|ligne|train|transilien|noctilien|car)s?\\s+([a-z]?\\d+[a-z]*|[a-z]\\b)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -44,9 +44,13 @@ final class Live {
         return out;
     }
 
-    static JSONObject stop(String id, int count) throws IOException, JSONException {
+    static JSONObject stop(String id, int count) throws IOException, JSONException { return stop(id, count, ""); }
+    static JSONObject stop(String id, int count, String more) throws IOException, JSONException {
         String q = id.startsWith("@") ? "center=" + enc(id.substring(1)) + "&radius=300&mode=REGIONAL_RAIL,SUBURBAN,REGIONAL_FAST_RAIL,LONG_DISTANCE,HIGHSPEED_RAIL,NIGHT_RAIL" : "stopId=" + enc(id);
-        HttpURLConnection h = (HttpURLConnection) new URL(api + "?" + q + "&n=" + count + "&language=fr").openConnection();
+        return get("v5/stoptimes?" + q + "&n=" + count + "&language=fr" + more);
+    }
+    static JSONObject get(String path) throws IOException, JSONException {
+        HttpURLConnection h = (HttpURLConnection) new URL(api + path).openConnection();
         h.setConnectTimeout(8000); h.setReadTimeout(10_000); h.setRequestProperty("User-Agent", "VoieLibre-Android");
         try {
             if (h.getResponseCode() != 200) throw new IOException("Transitous " + h.getResponseCode());
@@ -55,7 +59,7 @@ final class Live {
             return new JSONObject(o.toString("UTF-8"));
         } finally { h.disconnect(); }
     }
-    private static String enc(String s) throws IOException { return URLEncoder.encode(s, "UTF-8"); }
+    static String enc(String s) throws IOException { return URLEncoder.encode(s, "UTF-8"); }
     /** Chaîne JSON, vide si absente ou nulle (optString rendrait « null »). */
     static String text(JSONObject o, String key) { return o == null || o.isNull(key) ? "" : o.optString(key); }
     static long time(JSONObject o, String key) {
@@ -71,7 +75,7 @@ final class Live {
             long at = time(p, "departure");
             if (at == 0 || "NOT_ALLOWED".equals(text(p, "pickupType")) || x.optBoolean("cancelled") || x.optBoolean("tripCancelled") || p.optBoolean("cancelled")) continue;
             String route = text(x, "routeId"), head = text(x, "headsign"), last = text(x.optJSONObject("tripTo"), "name"), mode = text(x, "mode");
-            String to = route.startsWith(IDFM) ? (last.isEmpty() ? head : last) : (head.isEmpty() ? last : head);
+            if (head.matches("[\\d\\s]*") && !last.isEmpty()) head = last; String to = route.startsWith(IDFM) ? (last.isEmpty() ? head : last) : (head.isEmpty() ? last : head);
             out.add(new JSONObject().put("code", code(x)).put("color", color(x, "routeColor", 0xFF4B5563)).put("text", color(x, "routeTextColor", 0xFFFFFFFF)).put("round", "SUBWAY".equals(mode)).put("to", to).put("at", at).put("live", x.optBoolean("realTime")));
         }
         out.sort((a, b) -> Long.compare(a.optLong("at"), b.optLong("at"))); return new JSONArray(out);

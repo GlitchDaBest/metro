@@ -200,7 +200,7 @@ dialog::backdrop{background:#0a143680}
 .look i{height:84px;border-radius:14px}
 .look .plan{background:linear-gradient(115deg,#0000 46%,#fff 46% 54%,#0000 54%),linear-gradient(20deg,#0000 60%,#ffe3a1 60% 68%,#0000 68%),linear-gradient(160deg,#a6d2f4 26%,#0000 26%),linear-gradient(300deg,#c2e6c4 24%,#e6eaf2 24%)}
 .look .photo{background:linear-gradient(115deg,#0000 47%,#b9b2a2 47% 52%,#0000 52%),linear-gradient(160deg,#1d4a5e 26%,#0000 26%),linear-gradient(300deg,#2f5a35 34%,#77705f 34%)}
-.switch{flex:none;width:50px;height:30px;border-radius:15px;background:var(--rule);position:relative;transition:.2s}
+.switch{display:block;flex:none;width:50px;height:30px;border-radius:15px;background:var(--rule);position:relative;transition:.2s}
 .switch::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0005;transition:.2s}
 [aria-checked=true] .switch{background:var(--green)}[aria-checked=true] .switch::after{translate:20px}
 details.region{border-bottom:1px solid var(--rule)}
@@ -214,3 +214,14 @@ details.region{border-bottom:1px solid var(--rule)}
 .btn:disabled{opacity:.6}
 .days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:10px}.days .chip{justify-content:center;padding-inline:0;min-height:44px;border-radius:12px}
 @media (max-width:799px){body:has(.maplibregl-popup) #floats{visibility:hidden}}
+.ribbon i.bike{color:var(--green)}.chip svg{width:19px;height:19px;margin-top:-3px}.btn svg{width:20px;height:20px;margin-top:-3px}
+.endtime{font-weight:800;font-size:1.25rem;font-variant-numeric:tabular-nums}.endtime.past{color:var(--soft);font-weight:600}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:12px}
+.ways button{min-height:58px;padding:8px 12px 6px;border-radius:14px;box-shadow:inset 0 0 0 1.500px var(--rule);font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+.ways button[aria-pressed=true]{background:var(--blue);color:#fff;box-shadow:none}.ways small{display:block;font-size:.78rem;font-weight:600;opacity:.8}
+.sheet-hours>div{display:flex;gap:10px;border-top:1px solid var(--rule);padding:5px 0}
+.sheet-hours b{flex:none;width:50px;padding-top:9px;font-size:1.15rem;font-weight:800;font-variant-numeric:tabular-nums;border-right:4px solid var(--c)}.sheet-hours small{font-size:.75rem;font-weight:600;color:var(--soft)}
+.sheet-hours span{display:flex;flex-wrap:wrap;gap:2px}
+.sheet-hours button{min-width:42px;min-height:42px;padding:3px 4px 0;border-radius:8px;text-align:center;font-size:1.08rem;font-weight:600;font-variant-numeric:tabular-nums;color:inherit}
+.sheet-hours button:active{background:var(--press)}.sheet-hours .past{color:var(--soft);font-weight:400}.sheet-hours .next{background:var(--screen);color:var(--amber);font-weight:800}.sheet-hours s{color:var(--red)}.sheet-hours sup{font-size:.72rem;line-height:0}
+.gauge{display:block;height:6px;border-radius:3px;background:var(--press);margin-top:6px;overflow:hidden}.gauge i{display:block;height:100%;background:var(--orange)}

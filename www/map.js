@@ -1,5 +1,5 @@
 /* global maplibregl */
-import { $, dist, dot, esc, gps, lineName, store, time } from './core.js';
+import { $, dist, dot, esc, gps, lineName, store, time, toast } from './core.js';
 import { alongPath, api } from './data.js';
 import { fixes, MAX_AGE } from './fleet.js';
 import { EMPTY, mapStyle } from './mapstyle.js';
@@ -25,7 +25,7 @@ map?.once('load', () => $('.maplibregl-ctrl-attrib')?.classList.remove('maplibre
 night.addEventListener('change', () => map?.setStyle(style(), { diff: false }));
 export const mapPrefs = () => ({ ...prefs });
 export function setMapPref(key, value) {
-  prefs[key] = value; store.set('map', prefs); if (key === 'bikes') { loadBikes(); return; } map?.setStyle(style(), { diff: false });
+  prefs[key] = value; store.set('map', prefs); if (key === 'bikes') { loadBikes(true); return; } map?.setStyle(style(), { diff: false });
   if (key === 'relief') map?.easeTo({ pitch: value ? 45 : 0, duration: 600 });
 }
 
@@ -138,10 +138,10 @@ function bubble(el, lat, lon) {
 /* Vélos en libre-service, si le voyageur les a demandés. Chargés de près seulement, et rafraîchis toutes les deux minutes. */
 let bikes = new Map(); let bikeTurn = 0; let bikesAt = 0; let onRide = () => {};
 export const onBike = (f) => { onRide = f; };
-async function loadBikes() {
+async function loadBikes(asked = false) {
   const mine = ++bikeTurn; bikesAt = Date.now();
   if (!map || !prefs.bikes || map.getZoom() < 14) { if (bikes.size) { bikes = new Map(); show('bikes', []); } return; }
-  let list; try { list = await api('bikes', area()); } catch { return; } if (mine !== bikeTurn) return; // on garde les dernières connues
+  let list; try { list = await api('bikes', area()); } catch { return; } if (mine !== bikeTurn) return; if (asked && !list.length) toast('Aucun vélo reçu pour cette zone. Le service est peut-être en panne, ou la ville n’en a pas.'); // en cas d'erreur, on garde les dernières connues
   bikes = new Map(list.map((b) => [b.id, b])); show('bikes', list.map((b) => point(b.lat, b.lon, { id: b.id, station: b.station, rank: b.station ? -Math.min(b.count, 99) : 1, img: `bike|${b.station ? Math.min(b.count, 99) : ''}` })));
 }
 export function bikeText(b) {

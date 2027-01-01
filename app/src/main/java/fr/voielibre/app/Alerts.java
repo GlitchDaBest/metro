@@ -1,11 +1,13 @@
 package fr.voielibre.app;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
@@ -39,8 +41,15 @@ final class Alerts {
         Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.TARGET, target);
         return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
-    static void show(Context c, String title, String text, String target) {
-        manager(c).notify(title.hashCode(), builder(c, ALERT, title, text).setContentIntent(open(c, 30, target)).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build());
+    /** Réveille l'application à l'heure dite, à la minute près si Android l'accorde. */
+    static void wake(Context c, long time, PendingIntent what) {
+        AlarmManager m = c.getSystemService(AlarmManager.class);
+        if (Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms()) m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, what); else m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, what);
+    }
+    static void show(Context c, String title, String text, String target) { show(c, title.hashCode(), title, text, target); }
+    /** Même numéro : la nouvelle notification remplace la précédente. */
+    static void show(Context c, int id, String title, String text, String target) {
+        manager(c).notify(id, builder(c, ALERT, title, text).setContentIntent(open(c, 30 + Math.floorMod(target.hashCode(), 1000) * 1000, target)).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build());
     }
     static void show(Context c, String title, String text) {
         manager(c).notify(title.hashCode(), builder(c, ALERT, title, text).setAutoCancel(true).setCategory(Notification.CATEGORY_NAVIGATION).build());
