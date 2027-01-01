@@ -84,7 +84,7 @@ public class AppTest {
             java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream())); for (String l; (l = in.readLine()) != null && !l.isEmpty(); ) { }
             String b = body.get(); byte[] d = (b == null ? "{}" : b).getBytes(); c.getOutputStream().write(("HTTP/1.1 " + (b == null ? "404 Not Found" : "200 OK") + "\r\nConnection: close\r\nContent-Length: " + d.length + "\r\n\r\n").getBytes()); c.getOutputStream().write(d); c.getOutputStream().flush();
         } catch (java.io.IOException e) { /* fin du test */ } });
-        t.setDaemon(true); t.start(); String before = Updater.api; Updater.api = "http://127.0.0.1:" + server.getLocalPort() + "/";
+        t.setDaemon(true); t.start(); String before = Updater.api; String cloud = Updater.server; Updater.server = ""; Updater.api = "http://127.0.0.1:" + server.getLocalPort() + "/";
         java.util.concurrent.BlockingQueue<org.json.JSONObject> seen = new java.util.concurrent.LinkedBlockingQueue<>();
         Updater u = new Updater(Robolectric.buildActivity(android.app.Activity.class).setup().get(), seen::add);
         try {
@@ -93,7 +93,34 @@ public class AppTest {
             org.json.JSONObject o = seen.poll(10, java.util.concurrent.TimeUnit.SECONDS); assertEquals("available", o.getString("state")); assertEquals("999.0", o.getString("version")); assertEquals(1200, o.getLong("size"));
             body.set("[" + release("v0.1", Updater.DOWNLOADS + "a.apk", "") + "]"); u.check(); assertEquals("current", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
             Updater.api = "http://127.0.0.1:1/"; u.check(); assertEquals("offline", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
-        } finally { u.close(); Updater.api = before; server.close(); }
+        } finally { u.close(); Updater.api = before; Updater.server = cloud; server.close(); }
+    }
+    /** Petit serveur local : adresse demandée → réponse, 404 sinon. */
+    static java.net.ServerSocket serve(Map<String, byte[]> files, java.util.List<String> seen) throws java.io.IOException {
+        java.net.ServerSocket s = new java.net.ServerSocket(0, 9, java.net.InetAddress.getByName("127.0.0.1"));
+        Thread t = new Thread(() -> { while (!s.isClosed()) try (java.net.Socket c = s.accept()) {
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream())); String path = in.readLine().split(" ")[1]; for (String l; (l = in.readLine()) != null && !l.isEmpty(); ) { }
+            seen.add(path); byte[] d = files.get(path); byte[] b = d == null ? new byte[0] : d;
+            c.getOutputStream().write(("HTTP/1.1 " + (d == null ? "404 Not Found" : "200 OK") + "\r\nConnection: close\r\nContent-Length: " + b.length + "\r\n\r\n").getBytes()); c.getOutputStream().write(b); c.getOutputStream().flush();
+        } catch (java.io.IOException e) { /* fin du test */ } });
+        t.setDaemon(true); t.start(); return s;
+    }
+    @Test public void updateServerFirstThenGithub() throws Exception {
+        byte[] apk = "contenu".getBytes(); String sha = Updater.hex(java.security.MessageDigest.getInstance("SHA-256").digest(apk));
+        Map<String, byte[]> files = new java.util.concurrent.ConcurrentHashMap<>(); java.util.List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>(); java.net.ServerSocket s = serve(files, asked);
+        String base = "http://127.0.0.1:" + s.getLocalPort() + "/"; String api = Updater.api; String server = Updater.server; Updater.api = base + "github"; Updater.server = base;
+        java.util.concurrent.BlockingQueue<org.json.JSONObject> seen = new java.util.concurrent.LinkedBlockingQueue<>(); Updater u = new Updater(Robolectric.buildActivity(android.app.Activity.class).setup().get(), seen::add);
+        String json = "{\"version\":\"999.1\",\"code\":999,\"notes\":\"Mieux\",\"date\":\"\",\"size\":7,\"sha256\":\"" + sha + "\",\"url\":\"https://exemple.fr/a.apk\"}";
+        try {
+            files.put("/github", ("[" + release("v998.0", Updater.DOWNLOADS + "a.apk", "") + "]").getBytes()); files.put("/v1/version", json.getBytes());
+            u.check(); org.json.JSONObject o = seen.poll(10, java.util.concurrent.TimeUnit.SECONDS); assertEquals("999.1", o.getString("version")); assertEquals("Mieux", o.getString("notes")); assertEquals(java.util.List.of("/v1/version"), asked);
+            for (String bad : new String[]{"<html>", json.replace(sha, "zz"), json.replace("999.1", "../x")}) { files.put("/v1/version", bad.getBytes()); u.check(); assertEquals("998.0", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("version")); }
+            files.remove("/v1/version"); u.check(); assertEquals("998.0", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("version"));
+            Updater.Release r = Updater.Release.fromServer(json); assertEquals(Updater.DOWNLOADS + "v999.1/voie-libre.apk", r.url);
+            java.io.File f = java.io.File.createTempFile("maj", ".apk"); files.put("/v1/apk/999.1.apk", apk); u.download(r, f); assertEquals(7, f.length());
+            files.put("/secours.apk", apk); files.put("/v1/apk/999.1.apk", "abîmé".getBytes()); java.lang.reflect.Field url = Updater.Release.class.getDeclaredField("url"); url.setAccessible(true); url.set(r, base + "secours.apk");
+            f.delete(); u.download(r, f); assertEquals(7, f.length()); assertEquals("/secours.apk", asked.get(asked.size() - 1)); f.delete();
+        } finally { u.close(); Updater.api = api; Updater.server = server; s.close(); }
     }
     @Test public void gpsFeedsLimitedToOfficialCatalogue() throws Exception {
         assertTrue(FeedStream.address("3a40f4e7-3068-43d2-9cd1-7b33cb0c2fe5").startsWith("https://www.data.gouv.fr/"));

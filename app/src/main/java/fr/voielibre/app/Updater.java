@@ -36,9 +36,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/** Mises à jour depuis les « Releases » GitHub du projet. Android n'accepte de toute façon qu'un APK signé par la même clé. */
+/** Mises à jour par notre API (cloudflare/worker.js), ou directement par les « Releases » GitHub si elle ne répond pas. Android n'accepte de toute façon qu'un APK signé par la même clé. */
 final class Updater {
     static final String DOWNLOADS = "https://github.com/GlitchDaBest/metro/releases/download/";
+    static String server = ""; // adresse de notre API, terminée par « / ». Vide : GitHub seul
     static String api = "https://api.github.com/repos/GlitchDaBest/metro/releases?per_page=10"; // remplacée dans les tests
     private static final String RESULT = "fr.voielibre.app.INSTALLATION";
     private static final int MAX = 100_000_000;
@@ -49,13 +50,19 @@ final class Updater {
     private volatile boolean waitingPermission;
     private volatile boolean installing;
 
-    /** Une version publiée, telle que la décrit l'API GitHub. */
+    /** Une version publiée, telle que la décrit notre API ou celle de GitHub. */
     static final class Release {
         final String name, notes, date, url, sha256; final long size;
         private Release(String name, JSONObject o, JSONObject apk) throws JSONException {
             this.name = name; notes = o.isNull("body") ? "" : o.optString("body"); date = o.optString("published_at"); url = apk.getString("browser_download_url"); size = apk.optLong("size");
             String d = apk.isNull("digest") ? "" : apk.optString("digest").toLowerCase(Locale.ROOT); sha256 = d.matches("sha256:[0-9a-f]{64}") ? d.substring(7) : null;
         }
+        private Release(JSONObject o) throws JSONException {
+            name = o.getString("version"); notes = o.optString("notes"); date = o.optString("date"); size = o.getLong("size"); sha256 = o.getString("sha256");
+            if (!name.matches("\\d{1,4}(\\.\\d{1,4}){1,3}") || !sha256.matches("[0-9a-f]{64}")) throw new JSONException("Version inattendue");
+            url = DOWNLOADS + "v" + name + "/voie-libre.apk"; // adresse reconstruite ici, jamais celle qu'on nous envoie
+        }
+        static Release fromServer(String json) throws JSONException { return new Release(new JSONObject(json)); }
         /** La plus récente des versions publiées avec un APK, ou null. Brouillons, essais et fichiers venus d'ailleurs sont ignorés. */
         static Release latest(String json) throws JSONException {
             JSONArray all = new JSONArray(json); Release best = null;
@@ -104,14 +111,28 @@ final class Updater {
         if (installing) return;
         worker.execute(() -> {
             try {
-                ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(api, o, 2_000_000, null);
-                Release r = Release.latest(new String(o.toByteArray(), StandardCharsets.UTF_8)); PackageInfo p = installed();
+                Release r = latest(); PackageInfo p = installed();
                 release = r != null && Release.compare(r.name, p.versionName) > 0 ? r : null;
                 tell(release != null ? "available" : r == null ? "none" : "current", null);
             } catch (FileNotFoundException e) { release = null; tell("none", null); // dépôt privé ou sans version publiée
             } catch (IOException e) { tell("offline", null);
             } catch (JSONException | PackageManager.NameNotFoundException | RuntimeException e) { Log.w("VoieLibre", "Version illisible", e); tell("offline", null); }
         });
+    }
+    private Release latest() throws IOException, JSONException {
+        if (!server.isEmpty()) try { return Release.fromServer(text(server + "v1/version")); } catch (IOException | JSONException e) { Log.w("VoieLibre", "API de mise à jour indisponible, on passe par GitHub", e); }
+        return Release.latest(text(api));
+    }
+    private String text(String url) throws IOException { ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(url, o, 2_000_000, null); return new String(o.toByteArray(), StandardCharsets.UTF_8); }
+    /** Écrit l'APK et vérifie son empreinte. Notre API d'abord, GitHub en secours. */
+    void download(Release r, File apk) throws IOException, NoSuchAlgorithmException {
+        if (!server.isEmpty() && r.sha256 != null) try { fetch(server + "v1/apk/" + r.name + ".apk", r, apk); return; } catch (IOException e) { Log.w("VoieLibre", "Téléchargement par GitHub", e); }
+        fetch(r.url, r, apk);
+    }
+    private void fetch(String url, Release r, File apk) throws IOException, NoSuchAlgorithmException {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        try (OutputStream out = new FileOutputStream(apk)) { copy(url, out, MAX, sha); }
+        if (r.sha256 != null && !hex(sha.digest()).equals(r.sha256)) throw new IOException("Fichier incomplet ou modifié");
     }
     private PackageInfo installed() throws PackageManager.NameNotFoundException { return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0); }
 
@@ -126,9 +147,7 @@ final class Updater {
         worker.execute(() -> {
             File apk = new File(activity.getCacheDir(), "mise-a-jour.apk");
             try {
-                MessageDigest sha = MessageDigest.getInstance("SHA-256");
-                try (OutputStream out = new FileOutputStream(apk)) { copy(r.url, out, MAX, sha); }
-                if (r.sha256 != null && !hex(sha.digest()).equals(r.sha256)) throw new IOException("Fichier incomplet ou modifié");
+                download(r, apk);
                 PackageInfo p = activity.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
                 if (p == null || !activity.getPackageName().equals(p.packageName) || p.versionCode <= installed().versionCode) throw new IOException("APK inattendu");
                 tell("installing", null); commit(apk);
