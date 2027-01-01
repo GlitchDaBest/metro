@@ -102,11 +102,21 @@ async function sweep(p) {
 }
 
 /* ---------- Passages ---------- */
+/** Nom affiché d'une destination, le même partout : au départ d'un arrêt, sur la ligne et dans la fiche horaire. */
+const headed = (x) => {
+  const end = x.tripTo?.name || ''; const sign = x.headsign || ''; if (!end || !sign) return sign || end;
+  // Au terminus, certains réseaux laissent la girouette du trajet qui s'achève : « vers ici » n'a pas de sens
+  return String(x.routeId || '').startsWith(NET) || !/[^\d\s]/.test(sign) || (x.place && plainText(x.place.name).startsWith(plainText(sign))) ? end : sign;
+};
+/** Ce que les passages disent de chaque course. Utile quand plusieurs courses nous reviennent collées (voir ownPart). */
+const trips = new Map();
 export function departure(x) {
   const p = x.place; const at = ms(p.departure) ?? ms(p.arrival); const aimed = ms(p.scheduledDeparture) ?? ms(p.scheduledArrival);
-  const line = lineOf(x); const cancelled = !!(x.cancelled || x.tripCancelled || p.cancelled); const rail = line.mode === 'rer' || line.mode === 'train';
+  const line = lineOf(x); const way = { destination: headed(x), dir: String(x.directionId ?? ''), end: x.tripTo?.name || '' };
+  if (x.tripId && !trips.has(x.tripId)) { if (trips.size > 6000) trips.clear(); trips.set(x.tripId, { line, ...way }); }
+  const cancelled = !!(x.cancelled || x.tripCancelled || p.cancelled); const rail = line.mode === 'rer' || line.mode === 'train';
   return {
-    line, trip: x.tripId, destination: (String(x.routeId || '').startsWith(NET) ? x.tripTo?.name || x.headsign : /[^\d\s]/.test(x.headsign || '') ? x.headsign : x.tripTo?.name || x.headsign) || '', mission: rail && /^[A-Z]{4}$/.test(x.headsign || '') ? x.headsign : '', at, aimed,
+    line, trip: x.tripId, ...way, mission: rail && /^[A-Z]{4}$/.test(x.headsign || '') ? x.headsign : '', at, aimed,
     delay: x.realTime && at && aimed ? Math.round((at - aimed) / 60e3) : null, realtime: !!x.realTime, cancelled, platform: rail ? p.track || '' : '',
     atStop: !!x.realTime && !cancelled && ms(p.arrival) != null && ms(p.arrival) <= Date.now() && ms(p.departure) > ms(p.arrival) && at >= Date.now(),
   };
@@ -151,11 +161,18 @@ export function boardOf(r, { from, to }, asked) {
   return { stop: asked, name: place.name || first.name || 'Arrêt', lat: place.lat ?? first.lat, lon: place.lon ?? first.lon, seen: Date.now(), lines, ends, rows: rows.sort((a, b) => a[2] - b[2]) };
 }
 const boards = new Map();
+/** Autour d'un point, un même véhicule passe à plusieurs arrêts : on ne garde, par ligne et par sens, que l'arrêt le plus proche. */
+export function oneStop(r, near) {
+  const [lat, lon] = near.split(',').map(Number); const best = new Map(); const k = (x) => `${departure(x).line.id}|${x.directionId ?? ''}`;
+  r.stopTimes = (r.stopTimes || []).filter((x) => x.place.pickupType !== 'NOT_ALLOWED');
+  for (const x of r.stopTimes) { const p = x.place; const d = dist({ lat, lon }, p); const b = best.get(k(x)); if (!b || d < b.d) best.set(k(x), { d, id: p.parentId || p.stopId, name: p.name }); }
+  r.stopTimes = r.stopTimes.filter((x) => best.get(k(x)).id === (x.place.parentId || x.place.stopId)); return best;
+}
 async function day({ stop, date = serviceDate(), mode, near }) {
   const key = [stop, date, modesOf(mode).join(), near ? 1 : ''].join('|'); const hit = boards.get(key); if (hit && Date.now() - hit.at < 10 * 60e3) return hit.board;
   const next = new Date(`${date}T12:00:00Z`); next.setUTCDate(next.getUTCDate() + 1); const from = atLocal(date, DAY_START); const to = atLocal(next.toISOString().slice(0, 10), DAY_START); const spot = near || (stop[0] === '@' && stop.slice(1));
   const r = await call('v5/stoptimes', { ...(spot ? { center: spot, radius: near ? 400 : 300 } : { stopId: stop }), mode: modesOf(mode).join() || (spot && !near ? QUERY.train.join() : null), time: new Date(from).toISOString(), window: (to - from) / 1000, n: 1, withAlerts: 'false', language: 'fr' }, 0);
-  const board = boardOf(r, { from, to }, stop); boards.set(key, { at: Date.now(), board }); if (boards.size > 12) boards.delete(boards.keys().next().value); return board;
+  const kept = near ? oneStop(r, near) : null; const board = boardOf(r, { from, to }, stop); if (kept) board.spots = kept; boards.set(key, { at: Date.now(), board }); if (boards.size > 12) boards.delete(boards.keys().next().value); return board;
 }
 /** Sens de circulation d'une ligne dans une journée : [{ dir, ends: [{ name, mark, count }], rows: [{ at, trip, mark, cancelled }] }]. La branche principale n'a pas de repère, les autres sont notées a, b, c… */
 export function directionsOf(board, lineId) {
@@ -173,7 +190,15 @@ async function timetable({ stop, line: l, date }) {
   // Sans arrêt précisé, le premier de l'annuaire où la ligne passe ce jour-là
   const at = stop ? [stop] : networkLine(l.id)?.stops || []; if (!at.length) throw new Error('Aucun arrêt connu pour cette ligne.'); let board; let dirs = [];
   for (const s of at.slice(0, 3)) { board = await day({ stop: s, date, mode: l.mode }); dirs = pick(board); if (dirs.length) break; }
-  if (dirs.length === 1 && board.lat) { const b = await day({ stop, date, mode: l.mode, near: `${board.lat.toFixed(5)},${board.lon.toFixed(5)}` }).catch(() => null); const other = b ? pick(b).filter((d) => d.dir !== dirs[0].dir) : []; if (dirs[0].dir !== '' && other.length) dirs = [...dirs, ...other].sort((x, y) => x.dir.localeCompare(y.dir)); }
+  if (dirs.length === 1 && board.lat) { const b = await day({ stop, date, mode: l.mode, near: `${board.lat.toFixed(5)},${board.lon.toFixed(5)}` }).catch(() => null); const other = b ? pick(b).filter((d) => d.dir !== dirs[0].dir).map((d) => { const s = [...b.spots].find(([k]) => k.endsWith(`|${d.dir}`) && b.lines.some((x) => x.code === l.code && k === `${x.id}|${d.dir}`))?.[1]; return { ...d, stop: s?.id, at: s?.name }; }) : []; if (dirs[0].dir !== '' && other.length) dirs = [...dirs, ...other].sort((x, y) => x.dir.localeCompare(y.dir)); }
+  if (dirs.length === 1 && dirs[0].dir) {
+    // L'autre sens passe plus loin : on prend son arrêt le plus proche, et on le dit
+    const other = await (async () => {
+      const r = await line({ id: l.id, stop: board.stop }); const v = [...r.variants, ...await opposite({ id: l.id, ...r })].find((x) => x.dir && x.dir !== dirs[0].dir); if (!v) return [];
+      const near = (await run(v.trip)).stops.slice(0, -1).filter((s) => s.id).sort((a, b) => dist(a, board) - dist(b, board))[0]; if (!near) return [];
+      return pick(await day({ stop: near.id, date, mode: l.mode })).filter((d) => d.dir !== dirs[0].dir).map((d) => ({ ...d, stop: near.id, at: near.name }));
+    })().catch(() => []); dirs = [...dirs, ...other].sort((a, b) => a.dir.localeCompare(b.dir));
+  }
   return { board, dirs };
 }
 /** Départs à venir tirés d'une journée enregistrée : même forme que departures(). */
@@ -185,7 +210,7 @@ export function departuresFrom(board, now = Date.now()) {
 export function lastOf(board) { const out = new Map(); for (const r of board.rows) if (!r[5]) out.set(`${board.lines[r[0]].id}|${board.ends[r[3]]}`, { at: r[2], trip: r[4] || '' }); return out; }
 
 /* ---------- Ligne et course ---------- */
-const placeOf = (p) => ({ id: p.parentId || p.stopId || null, name: p.name, lat: p.lat, lon: p.lon, arr: ms(p.arrival), dep: ms(p.departure), at: ms(p.arrival) ?? ms(p.departure), aimed: ms(p.scheduledArrival) ?? ms(p.scheduledDeparture), cancelled: !!p.cancelled, track: p.track || '' });
+const placeOf = (p) => ({ id: p.parentId || p.stopId || null, name: p.name, lat: p.lat, lon: p.lon, arr: ms(p.arrival), dep: ms(p.departure), at: ms(p.arrival) ?? ms(p.departure), aimed: ms(p.scheduledArrival) ?? ms(p.scheduledDeparture), aimedDep: ms(p.scheduledDeparture), cancelled: !!p.cancelled, track: p.track || '' });
 /** Rang, dans le tracé, du point le plus proche de chaque arrêt, sans jamais revenir en arrière. */
 export function alongPath(path, stops) {
   let from = 0;
@@ -200,16 +225,30 @@ export function currentPart(r, now = Date.now()) {
   if (r.stops.length <= 90) return r;
   const pause = r.stops.flatMap((s, i) => (i && i < r.stops.length - 1 && s.dep - s.arr >= 180e3 ? [i] : []));
   const a = pause.filter((i) => r.stops[i].arr <= now).at(-1) ?? 0; const b = pause.find((i) => i > a) ?? r.stops.length - 1;
-  const at = alongPath(r.path, r.stops);
-  const path = r.path.slice(at[a], at[b] + 1); const part = r.stops.slice(a, b + 1);
-  return { ...r, stops: part, path: path.length > 2 ? path : part.map((s) => [s.lat, s.lon]), destination: r.stops[b].name };
+  return cut(r, a, b);
+}
+/** Certains réseaux collent toutes les rotations d'un véhicule en une seule course. L'identifiant donne l'heure de départ de la bonne :
+ *  on garde de là jusqu'à son terminus. Renvoie null si rien ne permet de la retrouver. */
+export function ownPart(r, known) {
+  const [, y, m, d, h, min] = /^(\d{4})(\d\d)(\d\d)_(\d\d):(\d\d)/.exec(r.id) || []; if (!y) return null;
+  const start = atLocal(`${y}-${m}-${d}`, 12) + ((h - 12) * 60 + +min) * 60e3; const last = r.stops.length - 1;
+  const a = r.stops.findIndex((s, i) => i < last && Math.abs((s.aimedDep ?? s.dep) - start) < 60e3); if (a < 0) return null;
+  const rest = (i) => (r.stops[i].aimedDep ?? r.stops[i].dep) - (r.stops[i].aimed ?? r.stops[i].arr); const after = r.stops.map((s, i) => i).slice(a + 1); const inner = after.filter((i) => i < last);
+  const ends = known?.end ? after.filter((i) => plainText(r.stops[i].name) === plainText(known.end)) : [];
+  const b = ends.find((i) => i < last && rest(i) >= 60e3) ?? (a === 0 && ends.includes(last) ? last : ends[0]) ?? inner.find((i) => rest(i) >= 180e3) ?? last;
+  if (!a && b === last) return { ...r, ...known }; return { ...cut(r, a, b), ...known };
+}
+function cut(r, a, b) {
+  const at = alongPath(r.path, r.stops); const path = r.path.slice(at[a], at[b] + 1); const part = r.stops.slice(a, b + 1);
+  return { ...r, stops: part, path: path.length > 2 ? path : part.map((s) => [s.lat, s.lon]), destination: r.stops[b].name, end: r.stops[b].name };
 }
 async function run(tripId) {
   const t = await call('v5/trip', { tripId, language: 'fr' }); const l = t.legs?.[0]; if (!l) throw new Error('Cette course n’est plus disponible.');
   const line = lineOf(l); const places = [l.from, ...(l.intermediateStops || []), l.to];
   note(l.alerts, line, null); places.forEach((p) => note(p.alerts, line, p.parentId || p.stopId));
   const path = decode(l.legGeometry.points, l.legGeometry.precision); const stops = places.map(placeOf); // tracé absent : ligne droite d'arrêt en arrêt
-  return currentPart({ id: tripId, line, destination: l.to.name, realtime: !!l.realTime, cancelled: !!l.cancelled, stops, path: path.length > 2 ? path : stops.map((s) => [s.lat, s.lon]) });
+  const r = { id: tripId, line, destination: headed(l) || l.to.name, dir: String(l.directionId ?? ''), end: l.to.name, realtime: !!l.realTime, cancelled: !!l.cancelled, stops, path: path.length > 2 ? path : stops.map((s) => [s.lat, s.lon]) };
+  return ownPart(r, trips.get(tripId)) || currentPart(r);
 }
 /* Une même course publiée par deux sources n'est gardée qu'une fois, parfois sous l'autre identifiant : on la reconnaît à son numéro et à son trajet. */
 const kindOf = (m) => ({ rer: 'rail', train: 'rail', bus: 'road', car: 'road' })[m] || m;
@@ -219,8 +258,25 @@ export function sameLine(l, d) {
   const rail = kindOf(l.mode) === 'rail'; if (!rail && plainText(l.code) !== plainText(d.line.code)) return false;
   const known = new Set(placeWords(l.name)); return placeWords(`${d.destination} ${rail ? '' : d.line.name}`).some((w) => known.has(w));
 }
+/** Une entrée par sens et par destination. « GARE DE TOURS » et « Gare de Tours » n'en font qu'une. */
+const sameWay = (a, b) => a.dir === b.dir && plainText(a.destination) === plainText(b.destination);
+function waysOf(list, id, variants = []) {
+  const wanted = networkLine(id); const exact = list.some((d) => d.line.id === id);
+  for (const d of list) if ((exact || !wanted ? d.line.id === id : sameLine(wanted, d)) && !d.cancelled && d.trip && !variants.some((v) => sameWay(v, d))) variants.push({ trip: d.trip, destination: d.destination, dir: d.dir, end: d.end });
+  return variants;
+}
+/** Le sens inverse, quand l'arrêt n'en dessert qu'un : on le cherche au terminus, où les véhicules repartent, puis en face et au départ. */
+async function opposite({ id, run: r, variants }) {
+  if (!r || new Set(variants.map((v) => v.dir)).size > 1 || (!r.dir && variants.length > 1)) return [];
+  const spots = [r.stops.at(-1), r.stops[Math.floor(r.stops.length / 2)], r.stops[0]];
+  for (const p of spots) {
+    const x = await call('v5/stoptimes', { center: `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`, radius: 400, n: 150, mode: modesOf(r.line.mode).join(), language: 'fr' }, 60e3).catch(() => null); if (!x) continue;
+    const found = waysOf(ingest(x).flatMap((s) => s.departures).sort((a, b) => a.at - b.at), id).filter((v) => (r.dir ? v.dir && v.dir !== r.dir : !sameWay(v, r) && plainText(v.end) !== plainText(r.end))); if (found.length) return found;
+  }
+  return [];
+}
 async function line({ id, stop, trip }) {
-  let variants = []; const collect = (list) => { const wanted = networkLine(id); const exact = list.some((d) => d.line.id === id); for (const d of list) if ((exact || !wanted ? d.line.id === id : sameLine(wanted, d)) && !d.cancelled && !variants.some((v) => v.destination === d.destination)) variants.push({ trip: d.trip, destination: d.destination }); };
+  const variants = []; const collect = (list) => waysOf(list, id, variants);
   const at = networkLine(id)?.stops || [];
   for (const s of new Set([stop, ...at].filter(Boolean))) {
     if (variants.length || (trip && s !== stop)) break;
@@ -246,7 +302,7 @@ async function line({ id, stop, trip }) {
   if (!chosen && !known) throw new Error('Aucun passage trouvé pour cette ligne en ce moment.');
   if (!chosen) return { line: known, run: null, variants: [], stop };
   const r = await run(chosen);
-  if (!variants.some((v) => v.destination === r.destination)) variants.unshift({ trip: chosen, destination: r.destination });
+  const mine = variants.find((v) => v.trip === chosen) || variants.find((v) => sameWay(v, r)); if (mine) mine.trip = chosen; else variants.unshift({ trip: chosen, destination: r.destination, dir: r.dir, end: r.end });
   const named = networkLine(id); if (named && r.line.id !== id) r.line = { ...named, net: undefined };
   return { line: r.line, run: r, variants, stop: stop || r.stops[Math.floor(r.stops.length / 2)].id };
 }
@@ -371,7 +427,7 @@ async function journeys(p) {
 }
 
 const ROUTES = {
-  nearby, departures, day, timetable, line, vehicles, bikes, search, journeys, trip: ({ id }) => run(id),
+  nearby, departures, day, timetable, line, opposite, vehicles, bikes, search, journeys, trip: ({ id }) => run(id),
   disruptions: async ({ all, at }) => { if (all) await sweep(at); else for (const s of store.get('favs', {}).lines?.map((l) => l.stop).filter(Boolean).slice(0, 4) || []) await departures({ stop: s }).catch(() => {}); return currentAlerts(); },
 };
 export const api = (name, params = {}) => ROUTES[name](params);

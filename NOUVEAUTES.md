@@ -2,6 +2,13 @@
 
 Chaque section devient la description de la Release du même numéro.
 
+## 1.9.1
+
+- Changer la direction d'une ligne affiche enfin l'autre sens, avec ses arrêts, son tracé et ses horaires
+- L'aller et le retour sont proposés même quand l'arrêt n'est desservi que dans un sens
+- Plus de directions en double sous deux noms différents
+- Fiches horaires : un même véhicule n'est plus compté plusieurs fois
+
 ## 1.9
 
 - Fiches horaires complètes de chaque ligne, aller et retour, jour par jour et arrêt par arrêt

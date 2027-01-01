@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { annotate, bikesOf, boardOf, currentPart, concerns, decode, departure, departuresFrom, directionsOf, isActive, journeyOf, lastOf, lineById, lineOf, planOptions, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
+import { annotate, bikesOf, boardOf, currentPart, concerns, decode, departure, departuresFrom, directionsOf, oneStop, ownPart, isActive, journeyOf, lastOf, lineById, lineOf, planOptions, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
 import { mapStyle } from '../www/mapstyle.js';
 import { feedTitles, gpsFeeds, idfTable, routesToLines } from '../www/sync.js';
@@ -77,6 +77,26 @@ test('course décrite sur la journée : seul le trajet en cours est gardé', () 
   const r = currentPart({ stops, path, destination: 'fin' }, now);
   assert.deepEqual([r.stops[0].name, r.stops.at(-1).name, r.destination, r.path.length], ['s50', 's60', 's60', 11]);
   const short = { stops: stops.slice(0, 30), path }; assert.equal(currentPart(short, now), short);
+});
+test('rotations collées : la course choisie est isolée, dans le bon sens', () => {
+  // A → B → A → B, 10 arrêts par sens, 10 min de battement ; premier départ à 08:00 à Paris, un retard de 3 min partout
+  const t0 = Date.parse('2027-01-05T07:00:00Z'); const stops = []; const path = []; const late = 180e3;
+  for (let i = 0; i <= 30; i++) { const k = i % 20 < 10 ? i % 20 : 20 - (i % 20); const aimed = t0 + i * 120e3 + Math.floor(Math.max(0, i - 1) / 10) * 600e3; const aimedDep = aimed + (i && i % 10 === 0 ? 600e3 : 0); stops.push({ name: k === 0 ? 'Gare A' : k === 10 ? 'Port B' : `s${k}`, lat: 48 + k * 0.02, lon: 2, aimed, aimedDep, arr: aimed + late, dep: aimedDep + late, at: aimed + late }); path.push([48 + k * 0.02, 2]); }
+  const r = (id) => ({ id, stops, path, destination: 'Port B', dir: '0' }); const ends = (x) => [x.stops[0].name, x.stops.at(-1).name, x.stops.length, x.destination, x.dir];
+  const back = ownPart(r('20270105_08:30_fr-x_2'), { destination: 'GARE A', dir: '1', end: 'GARE A' }); assert.deepEqual(ends(back), ['Port B', 'Gare A', 11, 'GARE A', '1']);
+  assert.deepEqual(ends(ownPart(r('20270105_08:00_fr-x_1'), { destination: 'Port B', dir: '0', end: 'Port B' })), ['Gare A', 'Port B', 11, 'Port B', '0']);
+  assert.deepEqual(ends(ownPart(r('20270105_08:30_fr-x_2'))).slice(0, 4), ['Port B', 'Gare A', 11, 'Gare A']); // sans rien savoir de la course
+  assert.equal(ownPart(r('sans-heure')), null); assert.equal(ownPart(r('20270105_03:12_fr-x_9')), null);
+  const one = { ...r('20270105_08:00_fr-x_1'), stops: stops.slice(0, 11), path: path.slice(0, 11) }; assert.equal(ownPart(one, { end: 'Port B' }).stops.length, 11);
+});
+test('fiche horaire : un véhicule ne compte qu’une fois autour d’un arrêt', () => {
+  const st = (id, lat, dir, h) => ({ place: { stopId: id, name: id, lat, lon: 2, departure: `2027-01-05T${h}:00Z`, scheduledDeparture: `2027-01-05T${h}:00Z` }, mode: 'BUS', routeId: 'x', displayName: '10', directionId: dir, headsign: 'Là-bas', tripTo: { name: 'Là-bas' }, tripId: `t${dir}${h.slice(0, 2)}` });
+  const r = { stopTimes: [st('loin', 48.003, 0, '09:34'), st('moyen', 48.002, 0, '09:36'), st('près', 48.0005, 0, '09:39'), st('près', 48.0005, 0, '10:39'), st('face', 48.001, 1, '09:10')] }; const best = oneStop(r, '48.0,2.0');
+  assert.deepEqual(r.stopTimes.map((x) => x.place.name), ['près', 'près', 'face']); assert.deepEqual([...best.values()].map((x) => x.name), ['près', 'face']);
+});
+test('destination : même nom partout, jamais « vers ici »', () => {
+  const at = '2027-01-05T07:00:00Z'; const d = (headsign, to, here) => departure({ place: { name: here, departure: at, scheduledDeparture: at }, mode: 'BUS', routeId: 'x', headsign, tripTo: { name: to }, tripId: `${headsign}${here}`, directionId: 1 });
+  assert.equal(d('Questel', 'Plouzané Bourg', 'Questel').destination, 'Plouzané Bourg'); assert.equal(d('Laval', 'Gare SNCF', 'Église').destination, 'Laval'); assert.equal(d('12', 'Gare SNCF', 'Église').destination, 'Gare SNCF'); assert.equal(d('Laval', 'Gare SNCF', 'Église').dir, '1');
 });
 test('GPS : relais officiel lu directement, autres serveurs par l’application', () => {
   setFeeds({ 'fr-a': 'https://proxy.transport.data.gouv.fr/resource/a', 'fr-b--1': 'https://www.data.gouv.fr/api/1/datasets/r/1' });

@@ -77,6 +77,13 @@ const failure = (msg) => `<div class="empty">${esc(msg)}<br><button class="btn a
 const heading = (html, right = '') => `<div class="head"><button class="icon" data-act="back" aria-label="Retour">${icon('back')}</button><div class="grow">${html}</div>${right}</div>`;
 const starBtn = (kind, on) => `<button class="icon${on ? ' on' : ''}" data-act="fav" data-kind="${kind}" aria-pressed="${on}" aria-label="${on ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${icon('star')}</button>`;
 
+/** Choix de direction : rangé par sens quand la ligne a plusieurs branches, et le terminus départage deux destinations de même nom. */
+function wayOptions(list, on) {
+  const one = (v) => `<option value="${esc(v.trip)}"${v.trip === on ? ' selected' : ''}>${esc(v.destination)}${v.end && list.some((x) => x !== v && x.destination.toLowerCase() === v.destination.toLowerCase()) ? ` (${esc(v.end)})` : ''}</option>`;
+  const dirs = [...new Set(list.map((v) => v.dir))].sort(); if (dirs.length !== 2 || list.length < 3) return list.map(one).join('');
+  return dirs.map((d, i) => `<optgroup label="${i ? 'Retour' : 'Aller'}">${list.filter((v) => v.dir === d).map(one).join('')}</optgroup>`).join('');
+}
+
 /* ---------- Départs ---------- */
 function groupDepartures(deps) {
   const groups = new Map();
@@ -171,10 +178,11 @@ const VIEWS = {
         <div class="btns"><button class="btn" data-act="times" data-stop="${esc(r.stop || '')}" data-line="${esc(l.id)}">${icon('clock')}Horaires</button><button class="btn alt" data-act="report">Signaler</button></div>
         <p class="${lineState(l.id)[0]}"><b>${lineState(l.id)[1]}</b></p>
         ${alertsFor(l.id).map((d) => disruptionHtml(d)).join('')}${reportsHtml((x) => x.line?.id === l.id)}
-        ${r.variants.length > 1 ? `<label class="lab">Direction<select class="field" id="dir">${r.variants.map((v) => `<option value="${esc(v.trip)}"${v.destination === run?.destination ? ' selected' : ''}>${esc(v.destination)}</option>`).join('')}</select></label>` : ''}
+        ${r.variants.length > 1 ? `<label class="lab">Direction<select class="field" id="dir">${wayOptions(r.variants, r.run?.id)}</select></label>` : ''}
         ${run ? `<h2>Arrêts</h2><ul class="line-list" style="--c:${esc(l.color)}">${run.stops.map((x, i) => `<li${next < 0 || i < next ? ' class="past"' : ''}><button data-act="stop" data-id="${esc(x.id)}"><span>${x.cancelled ? `<s>${esc(x.name)}</s>` : esc(x.name)}</span>${x.cancelled ? '<span class="blocking">non desservi</span>' : i === next ? `<em>${time(x.at)}</em>` : `<span>${time(x.at)}</span>`}</button></li>`).join('')}</ul>` : ''}`;
     };
     current.redraw = draw; draw();
+    if (run) api('opposite', { id, run, variants: r.variants }).then((more) => { if (live() && more.length) { r.variants.push(...more); draw(); } }).catch(() => {});
     if (run) every(30e3, live, async () => { try { const x = await api('trip', { id: run.id }); if (live()) { run = x; draw(); } } catch { draw(); } });
   },
 
@@ -323,8 +331,9 @@ const VIEWS = {
       const ran = (v?.rows || []).filter((r) => !r.cancelled);
       view.innerHTML = `${top(board.name)}${note}${stops.length > 1 ? `<label class="lab">Arrêt<select class="field" id="tstop">${stops.map((s) => `<option value="${esc(s.id)}"${s.id === stop ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
         ${dirs.length ? `<div class="ways" role="group" aria-label="Sens">${dirs.map((x) => `<button aria-pressed="${x === v}" data-act="time" data-dir="${esc(x.dir)}"><small>${dirs.length === 2 ? (x === dirs[0] ? 'Aller' : 'Retour') : 'Sens'}</small>${esc(x.ends[0].name)}</button>`).join('')}</div>` : ''}
+        ${v?.at && v.at !== board.name ? `<p style="margin:10px 0 0"><b>Dans ce sens, l’arrêt est ${esc(v.at)}.</b></p>` : ''}
         ${ran.length ? `<p class="soft" style="margin:10px 0">Premier ${time(ran[0].at)}, dernier ${time(ran.at(-1).at)}, ${ran.length} passage${ran.length > 1 ? 's' : ''}. Touchez une heure pour voir tous les arrêts du parcours.</p>
-        <div class="sheet-hours" style="--c:${esc(l.color)}">${[...hours].map(([h, list]) => `<div><b>${h}<small> h</small></b><span>${list.map((r) => `<button data-act="line" data-id="${esc(l.id)}" data-trip="${esc(r.trip)}" data-stop="${esc(stop)}" class="${r === next ? 'next' : r.at < now ? 'past' : ''}"${r.trip ? '' : ' disabled'} aria-label="${time(r.at)}${r.cancelled ? ', supprimé' : ''}, vers ${esc(r.to)}">${r.cancelled ? `<s>${time(r.at).slice(-2)}</s>` : time(r.at).slice(-2)}${r.mark ? `<sup>${r.mark}</sup>` : ''}</button>`).join('')}</span></div>`).join('')}</div>
+        <div class="sheet-hours" style="--c:${esc(l.color)}">${[...hours].map(([h, list]) => `<div><b>${h}<small> h</small></b><span>${list.map((r) => `<button data-act="line" data-id="${esc(l.id)}" data-trip="${esc(r.trip)}" data-stop="${esc(v.stop || stop)}" class="${r === next ? 'next' : r.at < now ? 'past' : ''}"${r.trip ? '' : ' disabled'} aria-label="${time(r.at)}${r.cancelled ? ', supprimé' : ''}, vers ${esc(r.to)}">${r.cancelled ? `<s>${time(r.at).slice(-2)}</s>` : time(r.at).slice(-2)}${r.mark ? `<sup>${r.mark}</sup>` : ''}</button>`).join('')}</span></div>`).join('')}</div>
         ${v.ends.length > 1 ? `<p class="soft" style="margin-top:12px">${v.ends.slice(1, 27).map((e) => `<b>${e.mark}</b> : vers ${esc(e.name)}`).join('<br>')}</p>` : ''}${dirs.length === 1 ? '<p class="soft" style="margin-top:12px">À cet arrêt, un seul sens est desservi ce jour-là. Changez d’arrêt pour voir l’autre.</p>' : ''}` : '<p class="empty">Cette ligne ne passe pas à cet arrêt ce jour-là.</p>'}`;
     };
     current.redraw = draw; draw();
