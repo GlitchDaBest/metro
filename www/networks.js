@@ -5,8 +5,8 @@ export const plainText = (s) => String(s).normalize('NFD').replace(/[\u0300-\u03
 
 export function setNetworks({ feeds, nets: raw, dropped: out = {} }) {
   ids.clear(); lists.clear(); feedNames = new Set([...feeds, ...Object.keys(out)]); dropped = new Set(Object.entries(out).flatMap(([f, list]) => list.map((id) => `${f}_${id}`)));
-  nets = raw.map(([name, region, city, lat, lon, rows, words], i) => {
-    const net = { id: String(i), name, region, city, lat, lon, count: rows.length, key: plainText(`${name} ${city} ${region} ${words}`), modes: [...new Set(rows.map((r) => r[4]))] };
+  nets = raw.map(([name, region, city, lat, lon, rows, words, logo], i) => {
+    const net = { id: String(i), name, region, city, lat, lon, logo: /^[0-9a-f]{12}\.(webp|svg)$/.test(logo) ? logo : '', count: rows.length, key: plainText(`${name} ${city} ${region} ${words}`), modes: [...new Set(rows.map((r) => r[4]))] };
     const lines = rows.map(([f, route, code, long, mode, color, text, stops]) => ({ id: `${feeds[f]}_${route}`, code, name: long, mode, color: `#${/^[0-9a-f]{6}$/.test(color) ? color : '4b5563'}`, text: `#${/^[0-9a-f]{6}$/.test(text) ? text : 'ffffff'}`, stops: stops.map((s) => (s[0] === '@' ? s : `${feeds[f]}_${s}`)), net }));
     for (const l of lines) ids.set(l.id, l); lists.set(net.id, lines); return net;
   });

@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
             case "js": return "text/javascript";
             case "css": return "text/css";
             case "json": return "application/json";
+            case "webp": return "image/webp";
             case "svg": return "image/svg+xml";
             case "png": return "image/png";
             case "woff2": return "font/woff2";
@@ -131,7 +132,7 @@ public final class MainActivity extends Activity {
             if (path.startsWith("/gps/")) return new WebResourceResponse("application/octet-stream", null, new FeedStream(path.substring(5)));
             try {
                 if (!path.startsWith("/www/") || path.contains("..")) throw new IOException(path);
-                String type = mime(path); boolean text = !type.startsWith("image/png") && !type.startsWith("font");
+                String type = mime(path); boolean text = !type.startsWith("image/png") && !type.startsWith("image/webp") && !type.startsWith("font");
                 return new WebResourceResponse(type, text ? "utf-8" : null, getAssets().open(path.substring(1)));
             } catch (IOException e) {
                 return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));

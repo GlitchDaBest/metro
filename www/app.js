@@ -173,7 +173,7 @@ const VIEWS = {
         try {
           const r = await api('search', { q, ...(state.home && { lat: state.home.lat, lon: state.home.lon }) }); if (!live() || mine !== n) return;
           items.length = 0;
-          box.innerHTML = (pick === 'any' ? r.nets.map((x) => row({ type: 'net', id: x.id, name: x.name }, netInfo(x), dot('net', true))).join('') + r.lines.map((l) => row({ type: 'line', id: l.id, name: lineName(l), stop: l.stops?.[0] }, [l.net?.name, l.name].filter(Boolean).join(', '), badge(l))).join('') : '')
+          box.innerHTML = (pick === 'any' ? r.nets.map((x) => row({ type: 'net', id: x.id, name: x.name }, netInfo(x), netLogo(x))).join('') + r.lines.map((l) => row({ type: 'line', id: l.id, name: lineName(l), stop: l.stops?.[0] }, [l.net?.name, l.name].filter(Boolean).join(', '), badge(l))).join('') : '')
             + r.places.map((p) => row(p, `${p.type === 'stop' ? 'Arrêt' : 'Adresse ou lieu'}, ${meters(dist(here(), p))}`)).join('') || `<p class="empty">Rien trouvé pour « ${esc(q)} ». Vérifiez l’orthographe ou ajoutez la ville.</p>`;
         } catch (e) { if (live() && mine === n) box.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
       }, 280);
@@ -230,8 +230,8 @@ const VIEWS = {
     const box = $('#results'); const input = $('#nq'); input.value = state.netQuery || '';
     const draw = () => {
       if (!live()) return; const all = networks(here()); const words = plainText(input.value).split(/[^a-z0-9]+/).filter(Boolean); state.netQuery = input.value;
-      const row = (n) => `<button class="row" data-act="net" data-id="${esc(n.id)}"><span class="grow"><strong>${esc(n.name)}</strong><span class="soft">${esc(netInfo(n))}</span></span></button>`;
-      const idf = { id: 'idf', name: 'Île-de-France Mobilités', region: 'Île-de-France', city: 'Paris', key: 'ile de france mobilites paris idf ratp transilien rer metro' };
+      const row = (n) => `<button class="row" data-act="net" data-id="${esc(n.id)}">${netLogo(n)}<span class="grow"><strong>${esc(n.name)}</strong><span class="soft">${esc(netInfo(n))}</span></span></button>`;
+      const idf = { id: 'idf', logo: 'idf.webp', name: 'Île-de-France Mobilités', region: 'Île-de-France', city: 'Paris', key: 'ile de france mobilites paris idf ratp transilien rer metro' };
       const hits = [idf, ...all].filter((n) => words.every((w) => n.key.includes(w)));
       if (!all.length) { box.innerHTML = '<p class="empty">Chargement de l’annuaire…</p>'; return; }
       if (words.length) { box.innerHTML = hits.slice(0, 80).map(row).join('') || '<p class="empty">Aucun réseau à ce nom. Essayez une ville ou une région.</p>'; return; }
@@ -243,10 +243,10 @@ const VIEWS = {
 
   async net({ id }, live) {
     setSheet(1); drawStops([], () => {}); drawLines([]); await directory; if (!live()) return;
-    const n = id === 'idf' ? { name: 'Île-de-France Mobilités', region: 'Île-de-France', ...CHATELET } : network(id); const lines = id === 'idf' ? idfLines() : linesOf(id);
+    const n = id === 'idf' ? { name: 'Île-de-France Mobilités', logo: 'idf.webp', region: 'Île-de-France', ...CHATELET } : network(id); const lines = id === 'idf' ? idfLines() : linesOf(id);
     if (!n) { view.innerHTML = heading('<h1>Réseau</h1>') + failure('Ce réseau n’est plus dans l’annuaire.'); return; }
     setPlace(n); if (n.region !== 'National') focus(n, 12); track();
-    view.innerHTML = `${heading(`<h1>${esc(n.name)}</h1><p class="soft">${esc(netInfo({ ...n, count: lines.length }))}</p>`)}${lines.length > 12 ? '<input class="field" type="search" id="lq" placeholder="Numéro ou destination" aria-label="Chercher une ligne" autocomplete="off">' : ''}<div id="results"></div>`;
+    view.innerHTML = `${heading(`<h1>${esc(n.name)}</h1><p class="soft">${esc(netInfo({ ...n, count: lines.length }))}</p>`, netLogo(n, true))}${lines.length > 12 ? '<input class="field" type="search" id="lq" placeholder="Numéro ou destination" aria-label="Chercher une ligne" autocomplete="off">' : ''}<div id="results"></div>`;
     const draw = () => {
       const w = plainText($('#lq')?.value || '').split(/\s+/).filter(Boolean); const l = lines.filter((x) => w.every((k) => plainText(`${lineName(x)} ${x.name}`).includes(k)));
       $('#results').innerHTML = l.slice(0, 100).map((x) => `<button class="row" data-act="line" data-id="${esc(x.id)}" data-stop="${esc(x.stops?.[0] || '')}">${badge(x)}<span class="grow"><strong class="clip">${esc(x.name || lineName(x))}</strong></span></button>`).join('') + (l.length > 100 ? `<p class="soft">${l.length - 100} autres lignes : précisez la recherche.</p>` : '') || '<p class="empty">Aucune ligne trouvée.</p>';
@@ -291,6 +291,11 @@ const VIEWS = {
     current.redraw = draw; draw(); if (native && !['available', 'downloading', 'installing', 'permission'].includes(state.update?.state)) ACT.checkapp();
   },
 };
+// Logo du réseau ou, à défaut, ses initiales. Un logo plus récent que l'application est pris dans le dépôt.
+const LOGOS = 'https://raw.githubusercontent.com/GlitchDaBest/metro/main/www/logos/';
+const initials = (name) => { const w = name.replace(/\(.*?\)/g, '').split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 2 || /^[\p{Lu}\p{N}]/u.test(x)); return (w.length > 1 ? w.slice(0, 3).map((x) => x[0]).join('') : (w[0] || name).slice(0, 3)).toUpperCase(); };
+const netLogo = (n, big) => `<span class="logo${big ? ' big' : ''}${n.logo ? '' : ' none'}" data-in="${esc(initials(n.name))}" aria-hidden="true">${n.logo ? `<img src="logos/${esc(n.logo)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+document.addEventListener('error', (e) => { const i = e.target; if (!i.closest?.('.logo')) return; if (i.src.startsWith(LOGOS)) { i.parentElement.classList.add('none'); i.remove(); } else i.src = LOGOS + i.src.split('/').pop(); }, true);
 const netInfo = (n) => [n.city !== n.region && n.city, n.region, n.count && `${n.count} ligne${n.count > 1 ? 's' : ''}`].filter(Boolean).join(', ');
 const chips = () => `<div class="chips">${Object.entries(MODES).map(([k, v]) => `<button class="chip" aria-pressed="${state.modes.has(k)}" data-act="mode" data-k="${k}">${v}</button>`).join('')}</div>`;
 

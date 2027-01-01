@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
 import { mapStyle } from '../www/mapstyle.js';
@@ -121,4 +121,12 @@ test('fond de carte : jour, nuit, satellite et 3D gardent nos tracés, une sourc
     for (const l of s.layers) { assert.ok(l.type === 'background' || s.sources[l.source], l.id); assert.ok(!JSON.stringify(l).includes('null,') , l.id); }
     for (const k of ['trace', 'marche', 'arrets', 'vehicles', 'followed']) assert.ok(ids.includes(k)); assert.equal(ids.includes('batiments-3d'), relief && !photo);
   }
+});
+
+test('logos : chaque logo cité existe, aucun fichier en trop, noms douteux refusés', () => {
+  const files = new Set(readdirSync(new URL('../www/logos/', import.meta.url))); const used = new Set(directoryFile.nets.map((n) => n[7]).filter(Boolean));
+  assert.ok(directoryFile.nets.filter((n) => n[7]).length > 380); for (const f of used) assert.ok(files.has(f), f);
+  assert.deepEqual([...files].filter((f) => !used.has(f)), ['idf.webp']);
+  setNetworks({ feeds: ['x'], nets: [['A', '', '', 48, 2, [], '', '../../x.svg'], ['B', '', '', 48, 2, [], '', '0123456789ab.webp'], ['C', '', '', 48, 2, [], '']] });
+  assert.deepEqual(['0', '1', '2'].map((i) => network(i).logo), ['', '0123456789ab.webp', '']); setNetworks(directoryFile);
 });
