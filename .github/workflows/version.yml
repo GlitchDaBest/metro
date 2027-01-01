@@ -42,7 +42,7 @@ jobs:
           state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"v$name\")][0] | if . == null then \"absente\" elif .draft then \"brouillon\" else \"publiée\" end")
           echo "Version $name : $state"
           if [ "$state" = "publiée" ]; then echo "La version $name est déjà publiée : rien à faire." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          if [ -z "$CLE" ]; then echo "::warning::Secret CLE_SIGNATURE absent : aucun APK n'a été préparé. Voir le README."; exit 0; fi
+          if [ -z "$CLE" ]; then echo "::error::Secret CLE_SIGNATURE absent : aucun APK n'a été préparé. Voir le README."; exit 1; fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
       - if: steps.v.outputs.state
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
