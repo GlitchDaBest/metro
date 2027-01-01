@@ -9,3 +9,4 @@ keystore.properties
 *.apk
 .env
 __pycache__/
+.wrangler/

@@ -32,14 +32,6 @@ Les contrôleurs ne peuvent pas être signalés : diffuser leur présence est pu
 
 Les logos viennent du catalogue transport.data.gouv.fr. Leur couleur dominante habille les lignes dont le réseau ne publie pas la couleur. Ils restent la propriété des réseaux et ne servent qu'à les identifier ; ils ne sont pas couverts par la licence du code.
 
-## Mises à jour
-
-L'application interroge l'API GitHub des « Releases » de ce dépôt, qui doit donc être public, au démarrage et depuis Favoris → Mises à jour. Une Release avec un tag `vX.Y` et un fichier `.apk` suffit. L'empreinte du fichier est vérifiée, et Android refuse tout APK signé avec une autre clé.
-
-Pour publier : augmenter `versionCode` et `versionName` dans `app/build.gradle`, décrire la version dans `NOUVEAUTES.md`, pousser sur `main`. Le robot `.github/workflows/version.yml` lance les tests, signe l'APK et prépare la Release **en brouillon** ; il reste à toucher « Publish release ».
-
-Le robot a besoin du secret `CLE_SIGNATURE` (Settings → Secrets and variables → Actions) : `tar -cz keystore.properties voie-libre.jks | base64 -w0`. Sans lui, `tools/release.sh "Ce qui change"` publie depuis un ordinateur.
-
 ## Compiler
 
 JDK 17 ou plus récent et SDK Android 35 (ou simplement Android Studio) :

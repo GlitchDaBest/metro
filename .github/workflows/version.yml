@@ -42,7 +42,7 @@ jobs:
           state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"v$name\")][0] | if . == null then \"absente\" elif .draft then \"brouillon\" else \"publiée\" end")
           echo "Version $name : $state"
           if [ "$state" = "publiée" ]; then echo "La version $name est déjà publiée : rien à faire." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          if [ -z "$CLE" ]; then echo "::error::Secret CLE_SIGNATURE absent : aucun APK n'a été préparé. Voir le README."; exit 1; fi
+          if [ -z "$CLE" ]; then echo "::error::Secret CLE_SIGNATURE absent : aucun APK n'a été préparé. Voir CLAUDE.md."; exit 1; fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
       - if: steps.v.outputs.state
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -71,10 +71,12 @@ jobs:
           notes="$RUNNER_TEMP/notes.md"
           awk -v v="## $NOM" '$0 == v { on = 1; next } /^## / { on = 0 } on' NOUVEAUTES.md > "$notes"
           grep -q '[^[:space:]]' "$notes" || { echo "::error::NOUVEAUTES.md n'a pas de section « ## $NOM »"; exit 1; }
+          # Lu par l'API de mise à jour (cloudflare/worker.js)
+          tools/version-json.sh "$RUNNER_TEMP/voie-libre.apk" "$notes" > "$RUNNER_TEMP/version.json"
           if [ "$ETAT" = "brouillon" ]; then
-            gh release upload "v$NOM" "$RUNNER_TEMP/voie-libre.apk" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "v$NOM" "$RUNNER_TEMP/voie-libre.apk" "$RUNNER_TEMP/version.json" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "v$NOM" --draft --target "$GITHUB_SHA" --notes-file "$notes" --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "v$NOM" "$RUNNER_TEMP/voie-libre.apk" --draft --target "$GITHUB_SHA" --title "Voie Libre $NOM" --notes-file "$notes" --repo "$GITHUB_REPOSITORY"
+            gh release create "v$NOM" "$RUNNER_TEMP/voie-libre.apk" "$RUNNER_TEMP/version.json" --draft --target "$GITHUB_SHA" --title "Voie Libre $NOM" --notes-file "$notes" --repo "$GITHUB_REPOSITORY"
           fi
           echo "Brouillon prêt : https://github.com/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

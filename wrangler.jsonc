@@ -1,0 +1,8 @@
+{
+  // API de mise à jour : Cloudflare la déploie tout seul à chaque envoi sur main.
+  "name": "voie-libre",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": false }
+}
