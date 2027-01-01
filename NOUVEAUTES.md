@@ -11,7 +11,7 @@ Chaque section devient la description de la Release du même numéro.
 - Arrêts favoris consultables sans réseau
 - Trajets combinant vélo et transports, avec votre vélo ou en libre-service
 - Ponctualité de vos lignes, d'après vos propres trajets
-- Lignes en couleur partout, plus de pastilles grises
+- Presque toutes les lignes ont maintenant leur couleur, et 7 réseaux de plus leur logo
 - Écran de bienvenue, et « Arriver avant » conseille le départ le plus tardif
 
 ## 1.8
