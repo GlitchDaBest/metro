@@ -1,7 +1,7 @@
 # Voie Libre
 
 Le « Waze » des transports en commun, en application Android : métro, RER, trains, trams, bus et cars. Environ 480 réseaux de métropole et d'outre-mer : villes, cars et TER régionaux, bateaux, cars longue distance.
-Aucun serveur, aucune clé, aucun compte : l'application interroge directement des API publiques.
+Aucune clé, aucun compte : l'application interroge directement des API publiques. Notre seul serveur sert à annoncer les nouvelles versions.
 
 ## Installer
 

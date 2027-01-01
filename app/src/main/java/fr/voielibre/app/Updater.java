@@ -39,7 +39,7 @@ import java.util.function.Consumer;
 /** Mises à jour par notre API (cloudflare/worker.js), ou directement par les « Releases » GitHub si elle ne répond pas. Android n'accepte de toute façon qu'un APK signé par la même clé. */
 final class Updater {
     static final String DOWNLOADS = "https://github.com/GlitchDaBest/metro/releases/download/";
-    static String server = ""; // adresse de notre API, terminée par « / ». Vide : GitHub seul
+    static String server = "https://metro.enzons35000.workers.dev/"; // adresse de notre API, terminée par « / ». Vide : GitHub seul
     static String api = "https://api.github.com/repos/GlitchDaBest/metro/releases?per_page=10"; // remplacée dans les tests
     private static final String RESULT = "fr.voielibre.app.INSTALLATION";
     private static final int MAX = 100_000_000;

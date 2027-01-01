@@ -2,6 +2,10 @@
 
 Chaque section devient la description de la Release du même numéro.
 
+## 1.9.2
+
+- Les mises à jour passent par notre propre API, avec GitHub en secours si elle ne répond pas
+
 ## 1.9.1
 
 - Changer la direction d'une ligne affiche enfin l'autre sens, avec ses arrêts, son tracé et ses horaires
