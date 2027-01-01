@@ -64,6 +64,7 @@ export const ICONS = {
   swap: '<path d="M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
   voice: '<path d="M4 10v4h3l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11"/>', mute: '<path d="M4 10v4h3l5 4V6l-5 4zM16 10l5 5M21 10l-5 5"/>',
   net: '<circle cx="5" cy="6" r="2.500"/><circle cx="19" cy="6" r="2.500"/><circle cx="12" cy="18" r="2.500"/><path d="M7.500 6h9M6.300 8.200l4.500 7.600M17.700 8.200l-4.500 7.600"/>',
+  share: '<path d="M12 15V4M7.500 8 12 3.500 16.500 8M5 13v6.500h14V13"/>', bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21h4"/>',
   prev: '<path d="M15 5 8 12l7 7"/>', next: '<path d="m9 5 7 7-7 7"/>',
 };
 export const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ICONS.incident}</svg>`;

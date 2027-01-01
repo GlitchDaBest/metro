@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="blue">#12296B</color>
+    <!-- Widget : mêmes teintes que www/style.css -->
+    <color name="paper">#FFFFFF</color>
+    <color name="ink">#101730</color>
+    <color name="soft">#57607A</color>
+    <color name="live">#0C7A4A</color>
+    <string name="widget">Prochains départs de vos arrêts favoris</string>
     <style name="App" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>

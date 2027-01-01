@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { annotate, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
+import { annotate, bikesOf, currentPart, concerns, decode, departure, isActive, journeyOf, lineById, lineOf, sameLine, searchLines, setLines, severityOf } from '../www/data.js';
 import { fold } from '../www/reports.js';
 import { mapStyle } from '../www/mapstyle.js';
 import { feedTitles, gpsFeeds, idfTable, routesToLines } from '../www/sync.js';
-import { addLines, find, linesOf, network, networkLine, setNetworks } from '../www/networks.js';
+import { addLines, find, linesOf, netKey, network, networkByKey, networkLine, setNetworks } from '../www/networks.js';
 import { inFrance, setPlace, time } from '../www/core.js';
 import { address, decodeFeed, setFeeds, shortId, split } from '../www/fleet.js';
 
@@ -129,4 +129,15 @@ test('logos : chaque logo cité existe, aucun fichier en trop, noms douteux refu
   assert.deepEqual([...files].filter((f) => !used.has(f)), ['idf.webp']);
   setNetworks({ feeds: ['x'], nets: [['A', '', '', 48, 2, [], '', '../../x.svg'], ['B', '', '', 48, 2, [], '', '0123456789ab.webp'], ['C', '', '', 48, 2, [], '']] });
   assert.deepEqual(['0', '1', '2'].map((i) => network(i).logo), ['', '0123456789ab.webp', '']); setNetworks(directoryFile);
+});
+test('vélos : stations, vélos isolés, trottinettes et emplacements vides écartés', () => {
+  const providers = [{ id: 'v', name: 'Vélov', vehicleTypes: [{ id: 'e', formFactor: 'BICYCLE', propulsionType: 'ELECTRIC_ASSIST' }, { id: 'm', formFactor: 'BICYCLE', propulsionType: 'HUMAN' }] }, { id: 'd', name: 'Voi Technology AB', vehicleTypes: [{ id: 'b', formFactor: 'BICYCLE', propulsionType: 'ELECTRIC' }, { id: 't', formFactor: 'SCOOTER_STANDING' }] }];
+  const st = (id, providerId, types, more) => ({ id, providerId, name: `Place ${id}`, lat: 45, lon: 4, formFactors: ['BICYCLE'], vehicleTypesAvailable: types, numVehiclesAvailable: 9, ...more });
+  const list = bikesOf({ providers, stations: [st('1', 'v', { e: 2, m: 3 }, { vehicleDocksAvailable: { m: 4 } }), st('2', 'v', { m: 0 }), st('3', 'd', { b: 0, t: 5 }), st('4', 'd', { b: 1, t: 5 }), st('5', 'v', { m: 6 }, { isRenting: false }), st('6', 'v', {}, { formFactors: ['CAR'] })],
+    vehicles: [{ id: 'x', providerId: 'd', formFactor: 'BICYCLE', propulsionType: 'ELECTRIC' }, { id: 'y', providerId: 'd', formFactor: 'SCOOTER_STANDING' }, { id: 'z', providerId: 'd', formFactor: 'BICYCLE', stationId: '4' }] });
+  assert.deepEqual(list.map((b) => [b.id, b.count, b.electric, b.docks]), [['v|1', 5, 2, 4], ['v|2', 0, 0, null], ['d|4', 1, 1, null], ['v|5', 0, 0, null], ['d|x', 1, 1, null]]);
+  assert.equal(list[2].brand, 'Voi'); assert.deepEqual(bikesOf({}), []);
+});
+test('réseaux favoris : retrouvés même si l’annuaire change d’ordre', () => {
+  const k = netKey(network('3')); assert.equal(networkByKey(k).name, network('3').name); setNetworks({ ...directoryFile, nets: [...directoryFile.nets].reverse() }); assert.equal(netKey(networkByKey(k)), k); setNetworks(directoryFile); assert.equal(networkByKey('Inconnu|'), null);
 });

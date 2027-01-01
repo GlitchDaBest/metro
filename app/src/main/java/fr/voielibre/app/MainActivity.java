@@ -3,6 +3,8 @@ package fr.voielibre.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -34,7 +36,9 @@ public final class MainActivity extends Activity {
     /** Domaine réservé par Android aux fichiers locaux : donne une origine HTTPS, exigée pour le GPS. */
     static final String HOST = "appassets.androidplatform.net";
     private static final int LOCATION = 1, NOTIFICATIONS = 2;
+    static final String TARGET = "ecran";
     private WebView web;
+    private volatile String target = "";
     private String insets = "";
     private Updater updater;
     private GeolocationPermissions.Callback waiting;
@@ -42,7 +46,7 @@ public final class MainActivity extends Activity {
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle state) {
-        super.onCreate(state);
+        super.onCreate(state); if (state == null) aim(getIntent());
         web = new WebView(this);
         web.setBackgroundColor(Color.TRANSPARENT);
         WebSettings s = web.getSettings();
@@ -66,6 +70,9 @@ public final class MainActivity extends Activity {
         statusBar(false);
         web.loadUrl("https://" + HOST + "/www/index.html");
     }
+
+    private void aim(Intent i) { String t = i == null ? null : i.getStringExtra(TARGET); if (t != null && !t.isEmpty()) target = t; }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); aim(i); web.evaluateJavascript("window.vlOpen&&vlOpen()", null); }
 
     private void applyInsets(WindowInsets i) {
         int top, bottom, keyboard = 0;
@@ -95,6 +102,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        if (code == NOTIFICATIONS) { web.evaluateJavascript("window.vlAllowed&&vlAllowed()", null); return; }
         if (code != LOCATION || waiting == null) return;
         waiting.invoke(waitingOrigin, RideService.allowed(this), false); waiting = null;
     }
@@ -158,6 +166,20 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void checkUpdate() { updater.check(); }
         @JavascriptInterface public void installUpdate() { updater.install(); }
         @JavascriptInterface public String version() { return MainActivity.this.version(); }
+        /** Écran demandé par le widget ou une notification, une seule fois. */
+        @JavascriptInterface public String opened() { String t = target; target = ""; return t; }
+        /** Favoris et réglage de l'alerte, pour le widget et l'alerte qui tournent sans l'interface. */
+        @JavascriptInterface public void setFavorites(String json) {
+            if (json.equals(Live.prefs(MainActivity.this).getString("favoris", ""))) return;
+            Live.prefs(MainActivity.this).edit().putString("favoris", json).commit(); Morning.schedule(MainActivity.this); DeparturesWidget.update(MainActivity.this);
+        }
+        @JavascriptInterface public boolean canNotify() { return Alerts.manager(MainActivity.this).areNotificationsEnabled(); }
+        @JavascriptInterface public void testAlarm() { sendBroadcast(new Intent(MainActivity.this, Morning.class).setAction(Morning.TEST)); }
+        /** Propose d'épingler le widget. Faux si l'écran d'accueil ne sait pas le faire. */
+        @JavascriptInterface public boolean addWidget() {
+            AppWidgetManager m = getSystemService(AppWidgetManager.class);
+            return m != null && m.isRequestPinAppWidgetSupported() && m.requestPinAppWidget(new ComponentName(MainActivity.this, DeparturesWidget.class), null, null);
+        }
         @JavascriptInterface public void askNotifications() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS));

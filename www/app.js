@@ -1,15 +1,20 @@
 import { $, ago, alertTitle, badge, buzz, day, dist, dot, esc, gps, icon, inFrance, lineName, meters, mins, MODES, native, notify, setPlace, startGps, store, tickWaits, time, toast, waitHtml } from './core.js';
 import { api, forgetAlerts, idfLines, lineById, nearParis, setLines } from './data.js';
 import { discover, loadDirectory, loadTables, refreshData, syncedAt } from './sync.js';
-import { linesOf, network, networks, plainText } from './networks.js';
+import { linesOf, netKey, network, networkByKey, networks, plainText } from './networks.js';
 import { connect, publish, REPORT_TYPES, vote } from './reports.js';
-import { CHATELET, drawLines, drawReports, drawStops, fit, focus, follow, mapPrefs, onVehicle, recenter, setMapPref, track } from './map.js';
-import { guide, guideAct, resumeGuide, startGuide } from './guide.js';
+import { CHATELET, drawLines, drawReports, drawStops, fit, focus, follow, mapPrefs, onBike, onVehicle, recenter, setMapPref, track } from './map.js';
+import { etaText, guide, guideAct, resumeGuide, shareText, startGuide } from './guide.js';
 
 const view = $('#view');
 const state = { reports: [], disruptions: [], disruptionsError: null, nearby: [], modes: new Set(), home: null, trip: { from: null, to: null, when: 'now', at: '', avoid: [], wheelchair: false, lessWalking: false, ...store.get('tripOptions', {}) }, journeys: null };
-const favs = store.get('favs', { home: null, work: null, stops: [], lines: [] });
-const saveFavs = () => store.set('favs', favs);
+const favs = { home: null, work: null, stops: [], lines: [], nets: [], ...store.get('favs', {}) };
+const alarm = { on: false, at: '07:30', days: [1, 2, 3, 4, 5], ...store.get('alarm', {}) };
+/* Le widget et l'alerte du matin tournent sans l'interface : Android garde sa propre copie des favoris. */
+const shareFavs = () => native?.setFavorites(JSON.stringify({ stops: favs.stops.map(({ id, name }) => ({ id, name })), lines: favs.lines.filter((l) => l.stop).map((l) => ({ id: l.id, code: l.code, name: lineName(l), stop: l.stop })), alarm }));
+const saveFavs = () => { store.set('favs', favs); shareFavs(); };
+const IDF = { id: 'idf', logo: 'idf.webp', name: 'Île-de-France Mobilités', region: 'Île-de-France', city: 'Paris', key: 'ile de france mobilites paris idf ratp transilien rer metro' };
+const favNets = () => favs.nets.map((f) => (f.id === netKey(IDF) ? IDF : networkByKey(f.id))).filter(Boolean);
 const here = () => state.home || CHATELET;
 
 /* ---------- Panneau ---------- */
@@ -231,22 +236,22 @@ const VIEWS = {
     const draw = () => {
       if (!live()) return; const all = networks(here()); const words = plainText(input.value).split(/[^a-z0-9]+/).filter(Boolean); state.netQuery = input.value;
       const row = (n) => `<button class="row" data-act="net" data-id="${esc(n.id)}">${netLogo(n)}<span class="grow"><strong>${esc(n.name)}</strong><span class="soft">${esc(netInfo(n))}</span></span></button>`;
-      const idf = { id: 'idf', logo: 'idf.webp', name: 'Île-de-France Mobilités', region: 'Île-de-France', city: 'Paris', key: 'ile de france mobilites paris idf ratp transilien rer metro' };
-      const hits = [idf, ...all].filter((n) => words.every((w) => n.key.includes(w)));
+      const hits = [IDF, ...all].filter((n) => words.every((w) => n.key.includes(w)));
       if (!all.length) { box.innerHTML = '<p class="empty">Chargement de l’annuaire…</p>'; return; }
       if (words.length) { box.innerHTML = hits.slice(0, 80).map(row).join('') || '<p class="empty">Aucun réseau à ce nom. Essayez une ville ou une région.</p>'; return; }
       const regions = Map.groupBy ? Map.groupBy(hits, (n) => n.region || 'Autres') : hits.reduce((m, n) => m.set(n.region || 'Autres', [...(m.get(n.region || 'Autres') || []), n]), new Map());
-      box.innerHTML = `<h2>Près de vous</h2>${(nearParis(here()) ? [idf] : []).concat(all.filter((n) => n.region !== 'National').slice(0, 5)).map(row).join('')}<h2>Par région</h2>${[...regions].sort((a, b) => (b[0] === 'National') - (a[0] === 'National') || a[0].localeCompare(b[0], 'fr')).map(([r, l]) => `<details class="region"><summary>${esc(r)} (${l.length})</summary>${l.sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(row).join('')}</details>`).join('')}`;
+      const mine = favNets();
+      box.innerHTML = `${mine.length ? `<h2>Mes réseaux</h2>${mine.map(row).join('')}` : ''}<h2>Près de vous</h2>${(nearParis(here()) ? [IDF] : []).concat(all.filter((n) => n.region !== 'National').slice(0, 5)).map(row).join('')}<h2>Par région</h2>${[...regions].sort((a, b) => (b[0] === 'National') - (a[0] === 'National') || a[0].localeCompare(b[0], 'fr')).map(([r, l]) => `<details class="region"><summary>${esc(r)} (${l.length})</summary>${l.sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(row).join('')}</details>`).join('')}`;
     };
     input.addEventListener('input', draw); draw(); if (!networks(here()).length) directory.then(draw);
   },
 
   async net({ id }, live) {
     setSheet(1); drawStops([], () => {}); drawLines([]); await directory; if (!live()) return;
-    const n = id === 'idf' ? { name: 'Île-de-France Mobilités', logo: 'idf.webp', region: 'Île-de-France', ...CHATELET } : network(id); const lines = id === 'idf' ? idfLines() : linesOf(id);
+    const n = id === 'idf' ? { ...IDF, city: '', ...CHATELET } : network(id); const lines = id === 'idf' ? idfLines() : linesOf(id);
     if (!n) { view.innerHTML = heading('<h1>Réseau</h1>') + failure('Ce réseau n’est plus dans l’annuaire.'); return; }
-    setPlace(n); if (n.region !== 'National') focus(n, 12); track();
-    view.innerHTML = `${heading(`<h1>${esc(n.name)}</h1><p class="soft">${esc(netInfo({ ...n, count: lines.length }))}</p>`, netLogo(n, true))}${lines.length > 12 ? '<input class="field" type="search" id="lq" placeholder="Numéro ou destination" aria-label="Chercher une ligne" autocomplete="off">' : ''}<div id="results"></div>`;
+    current.net = id === 'idf' ? IDF : n; setPlace(n); if (n.region !== 'National') focus(n, 12); track();
+    view.innerHTML = `${heading(`<h1>${esc(n.name)}</h1><p class="soft">${esc(netInfo({ ...n, count: lines.length }))}</p>`, netLogo(n, true) + starBtn('net', favs.nets.some((x) => x.id === netKey(current.net))))}${lines.length > 12 ? '<input class="field" type="search" id="lq" placeholder="Numéro ou destination" aria-label="Chercher une ligne" autocomplete="off">' : ''}<div id="results"></div>`;
     const draw = () => {
       const w = plainText($('#lq')?.value || '').split(/\s+/).filter(Boolean); const l = lines.filter((x) => w.every((k) => plainText(`${lineName(x)} ${x.name}`).includes(k)));
       $('#results').innerHTML = l.slice(0, 100).map((x) => `<button class="row" data-act="line" data-id="${esc(x.id)}" data-stop="${esc(x.stops?.[0] || '')}">${badge(x)}<span class="grow"><strong class="clip">${esc(x.name || lineName(x))}</strong></span></button>`).join('') + (l.length > 100 ? `<p class="soft">${l.length - 100} autres lignes : précisez la recherche.</p>` : '') || '<p class="empty">Aucune ligne trouvée.</p>';
@@ -262,6 +267,8 @@ const VIEWS = {
     view.innerHTML = `<div class="head"><h1 class="grow">Favoris</h1><button class="btn alt small" data-act="updates">Mises à jour${state.update?.state === 'available' ? '<i class="new" aria-label="nouvelle version disponible"></i>' : ''}</button></div>${place('home', 'Domicile')}${place('work', 'Travail')}
       <h2>Lignes</h2>${favs.lines.map((l) => `<button class="row" data-act="line" data-id="${esc(l.id)}" data-stop="${esc(l.stop || '')}">${badge(l)}<span class="grow"><strong>${esc(lineName(l))}</strong><span class="${lineState(l.id)[0]}">${esc(worst(l.id)?.title || lineState(l.id)[1])}</span></span></button>`).join('') || '<p class="soft">Ouvrez une ligne et touchez l’étoile pour être alerté de ses perturbations.</p>'}
       <h2>Arrêts</h2>${favs.stops.map((s) => `<button class="row" data-act="stop" data-id="${esc(s.id)}"><span class="grow"><strong>${esc(s.name)}</strong></span></button>`).join('') || '<p class="soft">Ouvrez un arrêt et touchez l’étoile pour le retrouver ici.</p>'}
+      <h2>Réseaux</h2>${favNets().map((n) => `<button class="row" data-act="net" data-id="${esc(n.id)}">${netLogo(n)}<span class="grow"><strong>${esc(n.name)}</strong><span class="soft">${esc(netInfo(n))}</span></span></button>`).join('') || '<p class="soft">Ouvrez un réseau et touchez l’étoile pour l’épingler en haut de la liste.</p>'}
+      ${native?.setFavorites ? alarmHtml() : ''}
       <p class="soft" style="margin-top:24px">Données : <a href="https://transitous.org/sources">Transitous</a>, transport.data.gouv.fr (GPS), Île-de-France Mobilités, IGN, OpenStreetMap. Les signalements passent par le canal public ntfy.sh.</p>`;
     current.redraw = () => VIEWS.favs(_, live);
   },
@@ -291,6 +298,18 @@ const VIEWS = {
     current.redraw = draw; draw(); if (native && !['available', 'downloading', 'installing', 'permission'].includes(state.update?.state)) ACT.checkapp();
   },
 };
+const DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+function alarmHtml() {
+  const n = favs.lines.filter((l) => l.stop).length;
+  return `<h2>Sur votre téléphone</h2>
+    <button class="row" data-act="alarm" role="switch" aria-checked="${alarm.on}"><span class="grow"><strong>Alerte avant de partir</strong><span class="soft">Une notification si une de vos lignes favorites est perturbée, rien sinon.</span></span><i class="switch"></i></button>
+    ${alarm.on ? `<label class="lab">Vérifier vers<input class="field" type="time" id="alarmat" value="${esc(alarm.at)}"></label>
+    <div class="days">${DAYS.map((d, i) => `<button class="chip" aria-pressed="${alarm.days.includes(i + 1)}" data-act="alarmday" data-d="${i + 1}" aria-label="${d}">${d[0]}</button>`).join('')}</div>
+    ${n ? `<div class="btns"><button class="btn alt" data-act="alarmtest">Vérifier maintenant</button></div>` : '<p class="delay" style="margin-top:10px">Ajoutez d’abord une ligne en favori : c’est elle qui sera surveillée.</p>'}
+    ${native.canNotify() ? '' : '<p class="delay" style="margin-top:10px">Les notifications de Voie Libre sont bloquées. Autorisez-les dans les réglages du téléphone.</p>'}` : ''}
+    <button class="row" data-act="widget"><span class="grow"><strong>Widget des prochains départs</strong><span class="soft">Vos arrêts favoris sur l’écran d’accueil.</span></span><span class="link">Ajouter</span></button>`;
+}
+const saveAlarm = () => { store.set('alarm', alarm); shareFavs(); current.redraw?.(); };
 // Logo du réseau ou, à défaut, ses initiales. Un logo plus récent que l'application est pris dans le dépôt.
 const LOGOS = 'https://raw.githubusercontent.com/GlitchDaBest/metro/main/www/logos/';
 const initials = (name) => { const w = name.replace(/\(.*?\)/g, '').split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 2 || /^[\p{Lu}\p{N}]/u.test(x)); return (w.length > 1 ? w.slice(0, 3).map((x) => x[0]).join('') : (w[0] || name).slice(0, 3)).toUpperCase(); };
@@ -349,6 +368,7 @@ function openLayers() {
   d.innerHTML = `<div class="head"><h1 class="grow">Carte</h1><button class="icon" data-act="closedlg" aria-label="Fermer">${icon('close')}</button></div>
     <div class="looks">${tile('photo', 0, !p.photo, 'plan', 'Plan')}${tile('photo', 1, p.photo, 'photo', 'Satellite')}</div>
     <button class="row" data-act="layer" data-k="relief" data-v="${p.relief ? 0 : 1}" role="switch" aria-checked="${p.relief}"><span class="grow"><strong>Vue en 3D</strong><span class="soft">Bâtiments à leur vraie hauteur. À couper si la carte est lente.</span></span><i class="switch"></i></button>
+    <button class="row" data-act="layer" data-k="bikes" data-v="${p.bikes ? 0 : 1}" role="switch" aria-checked="${!!p.bikes}"><span class="grow"><strong>Vélos en libre-service</strong><span class="soft">Stations et vélos disponibles, visibles en zoomant.</span></span><i class="switch"></i></button>
     <p class="soft" style="margin-top:12px">Les couleurs passent en mode nuit avec le thème sombre du téléphone. Deux doigts pour tourner et incliner la carte.</p>`;
   if (!d.open) d.showModal();
 }
@@ -410,6 +430,7 @@ window.vlUpdate = (u) => {
   if (u.state === 'available' && store.get('later', '') === u.version) u.hidden = true; // bandeau déjà refusé ; l'écran dédié la propose toujours
   state.update = u; notices(); if (['updates', 'favs'].includes(current?.name)) current.redraw?.();
 };
+onBike((b) => { state.trip.to = { type: 'place', id: null, name: b.station && b.name !== 'Emplacement de vélos' ? `${b.name} (${b.brand})` : `${b.name} ${b.brand}`, lat: b.lat, lon: b.lon }; state.trip.from = null; go('trip'); });
 onVehicle((v) => go('line', { id: v.line.id, trip: v.id }));
 
 /* ---------- Actions ---------- */
@@ -431,7 +452,7 @@ const ACT = {
   layers: openLayers, layer: (d) => { setMapPref(d.k, d.v === '1'); openLayers(); },
   report: openReport, closedlg: () => $('#dialog').close(), sendreport: (d) => sendReport(d.k),
   vote: async (d) => { try { await vote(d.id, d.yes === '1'); toast('Merci, c’est noté.'); if (current.name === 'stop') show('stop', current.params); } catch (e) { toast(e.message); } if ($('#dialog').open) $('#dialog').close(); },
-  fav: (d) => { const it = d.kind === 'stop' ? current.stop : current.line; const key = `${d.kind}s`; const i = favs[key].findIndex((x) => x.id === it.id); if (i < 0) favs[key].push(d.kind === 'stop' ? { id: it.id, name: it.name, lat: it.lat, lon: it.lon } : it); else favs[key].splice(i, 1); saveFavs(); const b = view.querySelector('[data-act=fav]'); b.outerHTML = starBtn(d.kind, i < 0); toast(i < 0 ? 'Ajouté aux favoris.' : 'Retiré des favoris.'); },
+  fav: (d) => { const it = d.kind === 'stop' ? current.stop : d.kind === 'net' ? { id: netKey(current.net), name: current.net.name } : current.line; const key = `${d.kind}s`; const i = favs[key].findIndex((x) => x.id === it.id); if (i < 0) favs[key].push(d.kind === 'stop' ? { id: it.id, name: it.name, lat: it.lat, lon: it.lon } : it); else favs[key].splice(i, 1); saveFavs(); const b = view.querySelector('[data-act=fav]'); b.outerHTML = starBtn(d.kind, i < 0); toast(i < 0 ? 'Ajouté aux favoris.' : 'Retiré des favoris.'); },
   to: () => { state.trip.to = current.stop; state.trip.from = null; go('trip'); }, from: () => { state.trip.from = current.stop; state.trip.to = null; go('trip'); },
   swap: () => { const t = state.trip; const me = state.home && { ...state.home, name: 'Ma position' }; [t.from, t.to] = [t.to, t.from || me]; refreshTrip(); },
   when: (d) => { state.trip.when = d.k; if (d.k !== 'now' && !state.trip.at) { const n = new Date(Date.now() + 15 * 60e3); state.trip.at = new Date(n - n.getTimezoneOffset() * 60e3).toISOString().slice(0, 16); } refreshTrip(); },
@@ -440,9 +461,13 @@ const ACT = {
   quick: (d) => { state.trip.to = favs[d.k]; state.trip.from = null; if (current.name === 'trip') refreshTrip(); else go('trip'); },
   journey: (d) => go('journey', { i: +d.i }),
   start: () => { follow(true); startGuide(structuredClone(state.journeys[current.params.i]), state.dest); show('journey', current.params); setSheet(0); },
-  share: async () => { const j = state.journeys[current.params.i]; const text = `J’arrive à ${state.dest.name} vers ${time(j.arrival)} (${j.sections.filter((s) => s.line).map((s) => lineName(s.line)).join(', ') || 'à pied'}).`; try { if (native) native.share(text); else if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Message copié.'); } } catch { /* partage annulé */ } },
+  share: () => { if (guide.active) guideAct('share'); else shareText(etaText(state.journeys[current.params.i], state.dest)); },
+  alarm: () => { alarm.on = !alarm.on; if (alarm.on) native.askNotifications(); saveAlarm(); },
+  alarmday: (d) => { const s = new Set(alarm.days); toggle(s, +d.d); alarm.days = [...s].sort(); if (!s.size) alarm.on = false; saveAlarm(); if (!s.size) { alarm.days = [1, 2, 3, 4, 5]; store.set('alarm', alarm); } },
+  alarmtest: () => { native.askNotifications(); native.testAlarm(); toast('Vérification en cours : la réponse arrive en notification.'); },
+  widget: () => { if (!favs.stops.length) { toast('Ajoutez d’abord un arrêt en favori : le widget affichera ses départs.'); return; } if (!native.addWidget()) toast('Appuyez longuement sur l’écran d’accueil, puis Widgets, puis Voie Libre.'); },
 };
-document.addEventListener('change', (e) => { if (e.target.id === 'dir') { const trip = e.target.value; e.target.blur(); go('line', { id: current.line.id, stop: current.line.stop, trip }, { replace: true }); }; });
+document.addEventListener('change', (e) => { if (e.target.id === 'alarmat' && e.target.value) { alarm.at = e.target.value; store.set('alarm', alarm); shareFavs(); } if (e.target.id === 'dir') { const trip = e.target.value; e.target.blur(); go('line', { id: current.line.id, stop: current.line.stop, trip }, { replace: true }); }; });
 document.addEventListener('click', (e) => {
   const gd = e.target.closest('[data-guide]'); if (gd) { guideAct(gd.dataset.guide); return; }
   const tab = e.target.closest('[data-tab]'); if (tab) { go(tab.dataset.tab); return; }
@@ -472,6 +497,10 @@ state.home = store.get('home', null); if (state.home) setPlace(state.home); star
 const directory = loadDirectory().catch(() => toast('Annuaire des réseaux illisible.')); void directory;
 if (!state.home) await Promise.race([new Promise((r) => { gps.listeners.add(r); }), new Promise((r) => { setTimeout(r, 2500); })]);
 show('around', {}); if (resumeGuide()) { guide.hooks.change(); setSheet(0); }
+/* Ouvert depuis le widget ou l'alerte du matin : on va droit à l'écran concerné */
+window.vlAllowed = () => { if (current?.name === 'favs') current.redraw?.(); };
+window.vlOpen = () => { const t = String(native?.opened?.() || ''); if (t === 'traffic') go('traffic'); else if (t.startsWith('stop:')) go('stop', { id: t.slice(5) }); };
+shareFavs(); window.vlOpen();
 connect(lineById, setReports);
 setTimeout(loadDisruptions, 4000); setTimeout(() => native?.checkUpdate(), 6000);
 /* Données : une actualisation par semaine, puis les lignes nouvelles autour de soi */

@@ -30,10 +30,17 @@ final class Alerts {
         return m;
     }
     static Notification.Builder builder(Context c, String channel, String title, String text) {
-        Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return new Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_stat).setColor(0xFF12296B).setContentTitle(title).setContentText(text)
             .setStyle(new Notification.BigTextStyle().bigText(text)).setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+            .setContentIntent(open(c, 0, ""));
+    }
+    /** Ouvre l'application, sur un écran précis si target est « traffic » ou « stop:identifiant ». */
+    static PendingIntent open(Context c, int code, String target) {
+        Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.TARGET, target);
+        return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    static void show(Context c, String title, String text, String target) {
+        manager(c).notify(title.hashCode(), builder(c, ALERT, title, text).setContentIntent(open(c, 30, target)).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build());
     }
     static void show(Context c, String title, String text) {
         manager(c).notify(title.hashCode(), builder(c, ALERT, title, text).setAutoCancel(true).setCategory(Notification.CATEGORY_NAVIGATION).build());

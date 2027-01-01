@@ -31,6 +31,9 @@ export function addLines(found, titles = {}) {
   return added;
 }
 export const networkLine = (id) => ids.get(id) || null;
+/** Les numéros changent avec l'annuaire : un favori est retenu par son nom et sa ville. */
+export const netKey = (n) => `${n.name}|${n.city || ''}`;
+export const networkByKey = (k) => nets.find((n) => netKey(n) === k) || null;
 export const network = (id) => nets.find((n) => n.id === id) || null;
 export const linesOf = (id) => lists.get(id) || [];
 export const networks = (at) => nets.map((n) => ({ ...n, distance: dist(at, n) })).sort((a, b) => a.distance - b.distance);

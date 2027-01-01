@@ -1,0 +1,80 @@
+# À chaque envoi sur main : tests. Si versionName n'est pas encore publié : APK signé et Release en brouillon,
+# à relire puis publier sur GitHub. Les téléphones ne voient pas les brouillons.
+name: Version
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: version
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '17' }
+      - run: npm test
+      - run: ./gradlew --no-daemon testReleaseUnitTest
+  brouillon:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Version à publier
+        id: v
+        env:
+          CLE: ${{ secrets.CLE_SIGNATURE }}
+        run: |
+          name=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" app/build.gradle)
+          echo "$name" | grep -Eq '^[0-9]+(\.[0-9]+)+$' || { echo "::error::versionName illisible"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"v$name\")][0] | if . == null then \"absente\" elif .draft then \"brouillon\" else \"publiée\" end")
+          echo "Version $name : $state"
+          if [ "$state" = "publiée" ]; then echo "La version $name est déjà publiée : rien à faire." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [ -z "$CLE" ]; then echo "::warning::Secret CLE_SIGNATURE absent : aucun APK n'a été préparé. Voir le README."; exit 0; fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - if: steps.v.outputs.state
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '17' }
+      - name: APK signé
+        if: steps.v.outputs.state
+        env:
+          CLE: ${{ secrets.CLE_SIGNATURE }}
+        run: |
+          umask 077
+          printf '%s' "$CLE" | tr -d '[:space:]' | base64 -d | tar -xz keystore.properties voie-libre.jks
+          unset CLE
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/voie-libre.apk"
+          # Un APK signé avec une autre clé serait refusé par les téléphones
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$RUNNER_TEMP/voie-libre.apk" | grep -q 05183ab0d7981762c1efe30318d4608727647b0ff5e97b4d20818e4ce6502601
+      - name: Effacer la clé
+        if: always()
+        run: rm -f keystore.properties voie-libre.jks
+      - name: Brouillon
+        if: steps.v.outputs.state
+        env:
+          NOM: ${{ steps.v.outputs.name }}
+          ETAT: ${{ steps.v.outputs.state }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v v="## $NOM" '$0 == v { on = 1; next } /^## / { on = 0 } on' NOUVEAUTES.md > "$notes"
+          grep -q '[^[:space:]]' "$notes" || { echo "::error::NOUVEAUTES.md n'a pas de section « ## $NOM »"; exit 1; }
+          if [ "$ETAT" = "brouillon" ]; then
+            gh release upload "v$NOM" "$RUNNER_TEMP/voie-libre.apk" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "v$NOM" --draft --target "$GITHUB_SHA" --notes-file "$notes" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$NOM" "$RUNNER_TEMP/voie-libre.apk" --draft --target "$GITHUB_SHA" --title "Voie Libre $NOM" --notes-file "$notes" --repo "$GITHUB_REPOSITORY"
+          fi
+          echo "Brouillon prêt : https://github.com/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

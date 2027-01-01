@@ -6,7 +6,7 @@ import { EMPTY, mapStyle } from './mapstyle.js';
 
 export const CHATELET = { lat: 48.8587, lon: 2.3474 };
 /* Tout ce qu'on dessine est gardé ici : un changement de fond (nuit, satellite) le remet en place. */
-const data = { lines: EMPTY, stops: EMPTY, vehicles: EMPTY, followed: EMPTY };
+const data = { lines: EMPTY, bikes: EMPTY, stops: EMPTY, vehicles: EMPTY, followed: EMPTY };
 const night = matchMedia('(prefers-color-scheme:dark)'); const prefs = { photo: false, relief: true, ...store.get('map', {}) };
 const style = () => mapStyle({ dark: night.matches, photo: prefs.photo, relief: prefs.relief, data });
 const point = (lat, lon, properties) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: [lon, lat] } });
@@ -25,7 +25,7 @@ map?.once('load', () => $('.maplibregl-ctrl-attrib')?.classList.remove('maplibre
 night.addEventListener('change', () => map?.setStyle(style(), { diff: false }));
 export const mapPrefs = () => ({ ...prefs });
 export function setMapPref(key, value) {
-  prefs[key] = value; store.set('map', prefs); map?.setStyle(style(), { diff: false });
+  prefs[key] = value; store.set('map', prefs); if (key === 'bikes') { loadBikes(); return; } map?.setStyle(style(), { diff: false });
   if (key === 'relief') map?.easeTo({ pitch: value ? 45 : 0, duration: 600 });
 }
 
@@ -35,6 +35,12 @@ const canvas = (w, h) => { const c = document.createElement('canvas'); c.width =
 const FONT = '800 13px Overpass, sans-serif';
 const ART = {
   stop(dark) { const x = canvas(18, 18); x.beginPath(); x.arc(9, 9, 6, 0, 7); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 3; x.strokeStyle = dark === '1' ? '#1f47b8' : '#12296b'; x.stroke(); return x; },
+  bike(count) {
+    const some = count !== '0'; const fill = some ? '#0c7a4a' : '#8d97b3'; if (count === '') { const x = canvas(14, 14); x.beginPath(); x.arc(7, 7, 4.5, 0, 7); x.fillStyle = fill; x.fill(); x.lineWidth = 2; x.strokeStyle = '#fff'; x.stroke(); return x; }
+    const pen = canvas(1, 1); pen.font = FONT; const w = pen.measureText(count).width + 34; const x = canvas(w + 4, 28); x.beginPath(); if (x.roundRect) x.roundRect(2, 2, w, 24, 12); else x.rect(2, 2, w, 24); x.fillStyle = fill; x.fill(); x.lineWidth = 2; x.strokeStyle = '#fff'; x.stroke();
+    x.lineWidth = 1.6; x.lineJoin = x.lineCap = 'round'; x.beginPath(); x.arc(11.5, 16.5, 3.6, 0, 7); x.moveTo(25.1, 16.5); x.arc(21.5, 16.5, 3.6, 0, 7); x.stroke(); x.beginPath(); x.moveTo(11.5, 16.5); x.lineTo(14.5, 10.5); x.lineTo(19.5, 10.5); x.lineTo(21.5, 16.5); x.moveTo(14.5, 10.5); x.lineTo(17, 16.5); x.lineTo(19.5, 10.5); x.lineTo(18.9, 8.2); x.lineTo(21, 8.2); x.stroke();
+    x.font = FONT; x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(count, 28, 15.2); return x;
+  },
   dir(color) { const x = canvas(58, 58); x.beginPath(); x.moveTo(29, 2); x.lineTo(38, 15); x.quadraticCurveTo(29, 11, 20, 15); x.closePath(); x.fillStyle = color; x.strokeStyle = '#fff'; x.lineWidth = 3; x.lineJoin = 'round'; x.stroke(); x.fill(); return x; },
   veh(mode, color, text, live, code) {
     const pen = canvas(1, 1); pen.font = FONT; const round = mode === 'metro' || mode === 'rer'; const w = Math.max(26, pen.measureText(code).width + 12); const x = canvas(w + 12, 38); const r = round ? 13 : mode === 'car' ? [4, 12, 4, 4] : 7;
@@ -89,9 +95,9 @@ export function drawReports(reports, onTap) {
 }
 map?.on('click', (e) => {
   const { x, y } = e.point; const near = (f) => { const q = map.project(f.geometry.coordinates); return Math.hypot(q.x - x, q.y - y); };
-  for (const layer of ['followed', 'vehicles', 'arrets']) {
+  for (const layer of ['followed', 'vehicles', 'arrets', 'velos']) {
     if (!map.getLayer(layer)) continue; const hit = map.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers: [layer] }).sort((a, b) => near(a) - near(b))[0]; if (!hit) continue;
-    if (layer === 'arrets') { const s = shownStops[hit.properties.i]; if (s) stopTap(s); } else openVehicle(hit.properties.id); return;
+    if (layer === 'arrets') { const s = shownStops[hit.properties.i]; if (s) stopTap(s); } else if (layer === 'velos') openBike(hit.properties.id); else openVehicle(hit.properties.id); return;
   }
 });
 
@@ -121,7 +127,31 @@ let popup = null;
 function openVehicle(id) {
   const v = vehicles.get(id); const q = v && position(v); if (!q) return;
   const el = document.createElement('div'); el.innerHTML = describe(v, q); el.querySelector('button')?.addEventListener('click', () => { popup.remove(); onOpen(v); });
-  popup?.remove(); popup = new maplibregl.Popup({ offset: 20, closeButton: false, maxWidth: '260px', padding: { top: 90, bottom: wide() ? 0 : covered(), left: 8, right: 8 } }).setLngLat([q.at[1], q.at[0]]).setDOMContent(el).addTo(map); popup.id = id;
+  bubble(el, q.at[0], q.at[1]); popup.id = id;
+}
+/** Sur téléphone, l'objet touché vient juste au-dessus du panneau et sa bulle au-dessus de lui : toujours lisible en entier. */
+function bubble(el, lat, lon) {
+  popup?.remove(); popup = new maplibregl.Popup({ offset: 20, closeButton: false, maxWidth: '260px', ...(!wide() && { anchor: 'bottom' }) }).setLngLat([lon, lat]).setDOMContent(el).addTo(map);
+  if (!wide() && !following()) map.easeTo({ center: [lon, lat], offset: [0, $('#sheet').getBoundingClientRect().top - 24 - innerHeight / 2], duration: 350 });
+}
+
+/* Vélos en libre-service, si le voyageur les a demandés. Chargés de près seulement, et rafraîchis toutes les deux minutes. */
+let bikes = new Map(); let bikeTurn = 0; let bikesAt = 0; let onRide = () => {};
+export const onBike = (f) => { onRide = f; };
+async function loadBikes() {
+  const mine = ++bikeTurn; bikesAt = Date.now();
+  if (!map || !prefs.bikes || map.getZoom() < 14) { if (bikes.size) { bikes = new Map(); show('bikes', []); } return; }
+  let list; try { list = await api('bikes', area()); } catch { return; } if (mine !== bikeTurn) return; // on garde les dernières connues
+  bikes = new Map(list.map((b) => [b.id, b])); show('bikes', list.map((b) => point(b.lat, b.lon, { id: b.id, station: b.station, rank: b.station ? -Math.min(b.count, 99) : 1, img: `bike|${b.station ? Math.min(b.count, 99) : ''}` })));
+}
+export function bikeText(b) {
+  const s = (n) => (n > 1 ? 's' : ''); const electric = b.electric ? (b.electric === b.count ? ` électrique${s(b.count)}` : `, dont ${b.electric} électrique${s(b.electric)}`) : '';
+  return !b.station ? `Vélo${electric} disponible` : !b.open ? 'Station fermée' : `${b.count || 'Aucun'} vélo${s(b.count)}${electric}${b.docks != null ? `, ${b.docks} place${s(b.docks)} libre${s(b.docks)}` : ''}`;
+}
+function openBike(id) {
+  const b = bikes.get(id); if (!b) return; const el = document.createElement('div');
+  el.innerHTML = `<b>${esc(b.name)}</b><br>${esc(bikeText(b))}<br><small>${esc(b.brand)}</small><br><button class="link">Y aller</button>`;
+  el.querySelector('button').addEventListener('click', () => { popup.remove(); onRide(b); }); bubble(el, b.lat, b.lon);
 }
 /** Redessine les véhicules à leur position du moment. */
 function paint() {
@@ -175,6 +205,7 @@ const describe = (v, { leg, gps: real }) => `<b>${esc(lineName(v.line))}${v.dest
 let beat = 0; setInterval(() => { beat += 1; if (!document.hidden && map && vehicles.size && (beat % 4 === 0 || map.getZoom() > 15)) paint(); }, 250);
 /** Pour les tests : ce qui est affiché. */
 export const shown = () => [...vehicles.values()].map((v) => ({ id: v.id, code: v.line.code, gps: fresh(v), followed: !!v.followed, at: position(v)?.at }));
-setInterval(() => { if (document.hidden) return; if (Date.now() - lastFetch > 44e3) refresh(); else locate(); }, 15e3);
-let settle; map?.on('moveend', () => { clearTimeout(settle); settle = setTimeout(refresh, 700); });
+export const shownBikes = () => [...bikes.values()];
+setInterval(() => { if (document.hidden) return; if (Date.now() - bikesAt > 120e3) loadBikes(); if (Date.now() - lastFetch > 44e3) refresh(); else locate(); }, 15e3);
+let settle; map?.on('moveend', () => { clearTimeout(settle); settle = setTimeout(() => { refresh(); loadBikes(); }, 700); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastFetch > 20e3) refresh(); });

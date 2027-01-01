@@ -92,7 +92,7 @@ public class AppTest {
             body.set("[" + release("v999.0", Updater.DOWNLOADS + "a.apk", "") + "]"); u.check();
             org.json.JSONObject o = seen.poll(10, java.util.concurrent.TimeUnit.SECONDS); assertEquals("available", o.getString("state")); assertEquals("999.0", o.getString("version")); assertEquals(1200, o.getLong("size"));
             body.set("[" + release("v0.1", Updater.DOWNLOADS + "a.apk", "") + "]"); u.check(); assertEquals("current", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
-            server.close(); u.check(); assertEquals("offline", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
+            Updater.api = "http://127.0.0.1:1/"; u.check(); assertEquals("offline", seen.poll(10, java.util.concurrent.TimeUnit.SECONDS).getString("state"));
         } finally { u.close(); Updater.api = before; server.close(); }
     }
     @Test public void gpsFeedsLimitedToOfficialCatalogue() throws Exception {

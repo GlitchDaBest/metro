@@ -37,10 +37,16 @@ function say(key, text) {
   g.said = key; save();
   if (g.voice && !document.hidden) speak(text);
 }
+/** Ce que reçoit le proche. L'application n'envoie rien elle-même : le voyageur choisit la messagerie. */
+export const etaText = (j, dest, again) => `${again ? 'Mise à jour : j’arrive' : 'J’arrive'} à ${dest.name} vers ${time(j.arrival)}${again ? '' : ` (${j.sections.filter((s) => s.line).map((s) => lineName(s.line)).join(', ') || 'à pied'})`}.`;
+export async function shareText(text) { try { if (native) native.share(text); else if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Message copié.'); } return true; } catch { return false; } }
+const moved = () => !!g.shared && Math.abs(g.j.arrival - g.shared) >= 5 * 60e3;
 export function guideAct(a) {
   if (!g) return;
   if (a === 'next') move(1); else if (a === 'prev') move(-1);
   else if (a === 'voice') { g.voice = !g.voice; store.set('voice', g.voice); if (!g.voice) hush(); background(); }
+  else if (a === 'share') { shareText(etaText(g.j, g.dest, !!g.shared)); g.shared = g.j.arrival; }
+  else if (a === 'unshare') g.shared = null;
   else if (a === 'stop') return stopGuide();
   else if (a === 'accept' && g.offer) { g.j = g.offer; g.i = 0; g.offer = null; g.said = g.alarmed = null; g.since = Date.now(); hooks.change(); background(); }
   else if (a === 'refuse') { g.offer = null; g.refusedUntil = Date.now() + 5 * 60e3; }
@@ -138,7 +144,8 @@ function render() {
   }
   const html = `<div class="now"><div>${lead}</div><div><h1>${title}</h1><p>${sub}</p></div></div>
     ${g.offer ? `<div class="offer"><span style="flex:1">Plus rapide : arrivée ${time(g.offer.arrival)} au lieu de ${time(g.j.arrival)}</span><button data-guide="refuse">Garder</button><button data-guide="accept">Changer</button></div>` : ''}
-    <div class="bar"><span>Arrivée <b>${time(g.j.arrival)}</b></span>
+    ${moved() && !g.offer ? `<div class="offer"><span style="flex:1">Arrivée décalée à ${time(g.j.arrival)}</span><button data-guide="unshare">Ignorer</button><button data-guide="share">Prévenir</button></div>` : ''}
+    <div class="bar"><button class="eta" data-guide="share" aria-label="Partager mon heure d’arrivée : ${time(g.j.arrival)}"><span>Arrivée</span><b>${time(g.j.arrival)}</b>${icon('share')}</button>
     <button data-guide="prev" aria-label="Étape précédente"${g.i ? '' : ' disabled style="opacity:.4"'}>${icon('prev')}</button><button data-guide="next" aria-label="Étape suivante">${icon('next')}</button>
     <button data-guide="voice" aria-label="${g.voice ? 'Couper la voix' : 'Activer la voix'}">${icon(g.voice ? 'voice' : 'mute')}</button><button data-guide="stop">Arrêter</button></div>`;
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }

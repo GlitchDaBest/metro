@@ -222,6 +222,25 @@ function mapLine(x, trip) {
   return known || base;
 }
 
+/* ---------- Vélos en libre-service ---------- */
+const BIKES = new Set(['BICYCLE', 'CARGO_BICYCLE']); const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+/** Stations et vélos isolés. Les emplacements vides des vélos sans borne sont écartés : ils n'apprennent rien. */
+export function bikesOf({ providers = [], stations = [], vehicles = [] }) {
+  const brands = new Map(providers.map((p) => [p.id, { name: p.name === 'Paris' ? 'Vélib’' : String(p.name || '').replace(/ (Paris Proper|paris|lyon|Technology AB)$/i, ''), kinds: new Map((p.vehicleTypes || []).map((t) => [t.id, t])) }]));
+  const loose = new Set(vehicles.map((v) => v.providerId)); const out = [];
+  const isBike = (b, id) => !b.kinds.has(id) || BIKES.has(b.kinds.get(id).formFactor);
+  for (const s of stations) {
+    const b = brands.get(s.providerId); if (!b || !s.formFactors?.some((f) => BIKES.has(f))) continue;
+    const kinds = Object.entries(s.vehicleTypesAvailable || {}).filter(([id]) => isBike(b, id)); const open = s.isRenting !== false;
+    const count = !open ? 0 : kinds.length ? kinds.reduce((n, [, x]) => n + x, 0) : s.formFactors.every((f) => BIKES.has(f)) ? s.numVehiclesAvailable || 0 : 0;
+    if (loose.has(s.providerId) && !count) continue;
+    out.push({ id: `${s.providerId}|${s.id}`, lat: s.lat, lon: s.lon, station: true, brand: b.name, name: /^id_|^[\d\W]*$/.test(s.name || '') || loose.has(s.providerId) ? 'Emplacement de vélos' : s.name, count, open, electric: kinds.filter(([id]) => /ELECTRIC/.test(b.kinds.get(id)?.propulsionType || '')).reduce((n, [, x]) => n + x, 0), docks: Object.keys(s.vehicleDocksAvailable || {}).length ? sum(s.vehicleDocksAvailable) : null });
+  }
+  for (const v of vehicles) if (BIKES.has(v.formFactor) && !v.stationId && !v.isReserved && !v.isDisabled && brands.has(v.providerId)) out.push({ id: `${v.providerId}|${v.id}`, lat: v.lat, lon: v.lon, station: false, brand: brands.get(v.providerId).name, name: 'Vélo en libre-service', count: 1, open: true, electric: /ELECTRIC/.test(v.propulsionType || '') ? 1 : 0, docks: null });
+  return out;
+}
+const bikes = async ({ min, max }) => bikesOf(await call('v1/rentals', { min, max, withZones: 'false' }, 60e3));
+
 /* ---------- Recherche ---------- */
 export function searchLines(q) {
   const kind = /^(métro|metro|rer|train|transilien|tram|bus|car)\b/i.exec(q)?.[1].toLowerCase().replace('é', 'e').replace('transilien', 'train');
@@ -294,7 +313,7 @@ async function journeys(p) {
 }
 
 const ROUTES = {
-  nearby, departures, line, vehicles, search, journeys, trip: ({ id }) => run(id),
+  nearby, departures, line, vehicles, bikes, search, journeys, trip: ({ id }) => run(id),
   disruptions: async ({ all, at }) => { if (all) await sweep(at); else for (const s of store.get('favs', {}).lines?.map((l) => l.stop).filter(Boolean).slice(0, 4) || []) await departures({ stop: s }).catch(() => {}); return currentAlerts(); },
 };
 export const api = (name, params = {}) => ROUTES[name](params);

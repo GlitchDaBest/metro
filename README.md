@@ -36,7 +36,9 @@ Les logos viennent du catalogue transport.data.gouv.fr. Ils restent la propriét
 
 L'application interroge l'API GitHub des « Releases » de ce dépôt, qui doit donc être public, au démarrage et depuis Favoris → Mises à jour. Une Release avec un tag `vX.Y` et un fichier `.apk` suffit. L'empreinte du fichier est vérifiée, et Android refuse tout APK signé avec une autre clé.
 
-Pour publier : augmenter `versionCode` et `versionName` dans `app/build.gradle`, pousser sur `main`, puis lancer `tools/release.sh "Ce qui change"`.
+Pour publier : augmenter `versionCode` et `versionName` dans `app/build.gradle`, décrire la version dans `NOUVEAUTES.md`, pousser sur `main`. Le robot `.github/workflows/version.yml` lance les tests, signe l'APK et prépare la Release **en brouillon** ; il reste à toucher « Publish release ».
+
+Le robot a besoin du secret `CLE_SIGNATURE` (Settings → Secrets and variables → Actions) : `tar -cz keystore.properties voie-libre.jks | base64 -w0`. Sans lui, `tools/release.sh "Ce qui change"` publie depuis un ordinateur.
 
 ## Compiler
 

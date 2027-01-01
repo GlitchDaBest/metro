@@ -46,7 +46,7 @@ export function mapStyle({ dark, photo, relief, data }) {
     sources: {
       ign: { type: 'vector', tiles: ['https://data.geopf.fr/tms/1.0.0/PLAN.IGN/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 17, attribution: '© IGN' },
       ...(photo && { photo: { type: 'raster', tileSize: 256, minzoom: 0, maxzoom: 19, tiles: ['https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}'] } }),
-      ...Object.fromEntries(['lines', 'stops', 'vehicles', 'followed'].map((k) => [k, { type: 'geojson', data: data[k] || EMPTY }])),
+      ...Object.fromEntries(['lines', 'bikes', 'stops', 'vehicles', 'followed'].map((k) => [k, { type: 'geojson', data: data[k] || EMPTY }])),
     },
     layers: [
       { id: 'fond', type: 'background', paint: { 'background-color': c.land } }, ...ground,
@@ -58,6 +58,7 @@ export function mapStyle({ dark, photo, relief, data }) {
       label('eaux', 'toponyme_hydro_ponc', 'texte', ['interpolate', ['linear'], ['zoom'], 6, 13, 16, 13], c.waterInk, {}, { 'text-font': ['Source Sans Pro Italic'] }),
       label('lieux', 'toponyme_bati_ponc', 'texte', 11, c.soft, { minzoom: 16, filter: ['!', ['in', kind, ['literal', ['STATION_METRO', 'GARE_VOYAGEURS']]]] }),
       label('villes', 'toponyme_localite_ponc', 'texte', ['interpolate', ['linear'], ['zoom'], 5, sized([15, 12, 11, 10, 9, 8]), 11, sized([25, 19, 16, 14, 12.5, 11]), 15, sized([24, 20, 18, 16, 15, 12])], ['match', RANK, [1, 2, 3, 4, 5], c.ink, c.soft], { maxzoom: 17, filter: ['!', ['any', ['in', 'pays', typo], ['in', 'continent', typo]]] }, { 'text-font': ['step', ['zoom'], ['literal', BOLD], 13.5, ['literal', SEMI]], 'symbol-sort-key': RANK }),
+      { id: 'velos', type: 'symbol', source: 'bikes', minzoom: 14, filter: ['any', ['get', 'station'], ['>=', ['zoom'], 15.5]], layout: { 'icon-image': ['get', 'img'], 'icon-padding': 1, 'symbol-sort-key': ['get', 'rank'] } },
       { id: 'arrets', type: 'symbol', source: 'stops', layout: { 'icon-image': `stop|${dark || photo ? 1 : 0}`, 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'text-field': ['step', ['zoom'], '', 14, ['get', 'name']], 'text-font': BOLD, 'text-size': 12.5, 'text-anchor': 'top', 'text-offset': [0, 0.8], 'text-optional': true, 'text-max-width': 9 }, paint: { 'text-color': c.ink, 'text-halo-color': c.halo, 'text-halo-width': 1.8 } },
       ...['vehicles', 'followed'].flatMap((source) => [
         { id: `${source}-sens`, type: 'symbol', source, filter: ['has', 'dir'], layout: { 'icon-image': ['get', 'arrow'], 'icon-rotate': ['get', 'dir'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'viewport', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': source === 'followed' ? 1.25 : zoomSize(0.7, 1) }, paint: { 'icon-opacity': ['get', 'alpha'] } },
